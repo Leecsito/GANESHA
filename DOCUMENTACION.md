@@ -1,0 +1,484 @@
+# GANESHA — Documentación Técnica
+
+**Tipo:** Aplicación web de chat conversacional para captura, validación y registro de personas (nombre, apellido y cédula)  
+**Backend:** FastAPI (Python)  
+**Frontend:** HTML, CSS y JavaScript estático (single page, sin frameworks)  
+**Motor de IA:** Ollama con modelos locales y salida estructurada JSON  
+**Base de datos:** PostgreSQL (tabla `personas`)  
+**Entorno de ejecución:** Python 3.10+ (Windows / Linux)  
+**Control de versiones:** Git / GitHub (`Leecsito/GANESHA`)
+
+---
+
+## 1. Stack Tecnológico
+
+| Capa | Tecnología | Propósito |
+|------|------------|-----------|
+| **Lenguaje base** | Python 3.10+ | Backend, validaciones y acceso a datos |
+| **Framework web** | `fastapi` | Definición de endpoints, validación de payloads con Pydantic y servidor ASGI |
+| **Servidor ASGI** | `uvicorn` | Ejecución del backend en desarrollo y producción |
+| **Cliente HTTP** | `httpx` (`AsyncClient`) | Comunicación asíncrona con la API de Ollama |
+| **Base de datos** | `psycopg[binary]` (psycopg 3) | Conexión e inserción parametrizada en PostgreSQL |
+| **Configuración** | `python-dotenv` | Carga de variables de entorno desde `.env` |
+| **Motor de IA** | Ollama (`/api/chat`) | Extracción de datos y generación de respuestas conversacionales |
+| **Modelo por defecto** | `qwen2.5:3b` | Modelo local configurable desde el frontend |
+| **Frontend** | HTML5 + CSS3 + JavaScript vanilla | Interfaz de chat, estado de la conversación y feedback visual |
+| **Base de datos relacional** | PostgreSQL | Persistencia de las personas registradas |
+| **Control de versiones** | Git / GitHub | Repositorio `Leecsito/GANESHA` |
+
+> [!NOTE]
+> No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. El frontend es un único archivo HTML servido por FastAPI y el acceso a PostgreSQL se realiza con SQL parametrizado directo.
+
+---
+
+## 2. Estructura de Directorios
+
+```
+GANESHA/
+│
+├── main.py                  # Backend completo: FastAPI, prompts, validaciones, Ollama y PostgreSQL
+├── DOCUMENTACION.md         # Documentación técnica central del proyecto
+├── requirements.txt         # Dependencias del proyecto Python (sin versiones fijadas)
+├── .gitignore               # Excluye .env, __pycache__, entornos virtuales y archivos de editores
+├── .env                     # Contraseña de PostgreSQL (IGNORADO en Git, no se sube al repositorio)
+│
+└── public/
+    └── index.html           # Frontend completo: HTML + CSS + JavaScript del chat
+```
+
+### Convención de archivos
+
+| Archivo | Rol | Se versiona |
+|---------|-----|-------------|
+| `main.py` | Único módulo de backend; concentra toda la lógica | Sí |
+| `public/index.html` | Único archivo de frontend; se sirve en `GET /` | Sí |
+| `requirements.txt` | Dependencias de Python | Sí |
+| `.env` | Secreto `DB_PASSWORD` | **No** (ignorado por `.gitignore`) |
+| `__pycache__/` | Caché de bytecode de Python | **No** (ignorado) |
+
+---
+
+## 3. Arquitectura del Sistema
+
+### A. Diagrama Global de Flujo
+
+```
+┌────────────────────────────────────────────────────────────────────┐
+│                        Navegador (index.html)                      │
+│  - Historial de conversación en memoria (`history`)                │
+│  - Datos acumulados de la persona (`datos`)                        │
+│  - Selector de modelo / Limpiar chat                               │
+└───────────────────────────────┬────────────────────────────────────┘
+                                │ POST /chat
+                                │ { model, messages, datos }
+                                ▼
+┌────────────────────────────────────────────────────────────────────┐
+│                         FastAPI (main.py)                          │
+│                                                                    │
+│  1. Recorta la conversación a la persona actual                    │
+│     (`mensajes_persona_actual`)                                    │
+│  2. Normaliza el estado recibido (`texto_limpio`, `cedula_valida`) │
+│  3. Construye el prompt con los datos ya recogidos                 │
+│  4. Llama a Ollama con salida estructurada (`format`)              │
+│  5. Parsea, valida y combina sin pisar datos previos               │
+│  6. Detecta repeticiones y decide si pide una segunda respuesta    │
+│  7. Si los 3 datos son válidos → INSERT en PostgreSQL              │
+└───────────────┬────────────────────────────────┬───────────────────┘
+                │ POST /api/chat                 │ INSERT INTO personas
+                ▼                                ▼
+┌──────────────────────────────┐     ┌──────────────────────────────┐
+│      Ollama (local)          │     │        PostgreSQL            │
+│  http://localhost:11434      │     │  DB: ganesha                 │
+│  Modelo: qwen2.5:3b (def.)   │     │  Tabla: personas             │
+└──────────────────────────────┘     └──────────────────────────────┘
+```
+
+### B. Flujo de una Petición (`POST /chat`)
+
+1. **Entrada:** el frontend envía el historial completo de mensajes y el estado acumulado `datos` (`nombre`, `apellido`, `cedula`).
+2. **Aislamiento de persona:** `mensajes_persona_actual()` busca el último mensaje del asistente cuyo contenido sea exactamente `"Datos guardados"` y descarta todo lo anterior. Así, tras un registro, la nueva persona empieza con el contexto limpio aunque el chat visible conserve el historial.
+3. **Normalización del estado previo:** `texto_limpio()` recorta y convierte cadenas vacías en `None`; `cedula_valida()` elimina espacios y guiones y exige exactamente 10 dígitos.
+4. **Primera llamada a Ollama:** se envía el `SYSTEM_PROMPT` junto con el JSON de datos ya recogidos, `format=FORMAT`, `stream=false` y `temperature=0`.
+5. **Validación de la extracción:** si Ollama devuelve un JSON inválido o no es un objeto, se responde `502`. Si devuelve una cédula no vacía pero inválida, se descarta y se pide de nuevo.
+6. **Combinación de datos:** los valores nuevos solo sustituyen a los previos si son válidos; un `null` del modelo nunca borra un dato ya recogido.
+7. **Respuesta conversacional opcional:** si el modelo repite el mensaje del usuario o su propia respuesta anterior, o si el usuario acaba de aportar datos y aún faltan campos, se realiza una segunda llamada a Ollama con `NATURAL_PROMPT` (sin `format`). Si esa respuesta también es repetitiva, se usa la frase determinista de `pedir_dato()`.
+8. **Guardado:** si `nombre`, `apellido` y `cedula` están completos y la cédula es válida, se ejecuta el `INSERT` en PostgreSQL dentro de `asyncio.to_thread` para no bloquear el event loop.
+9. **Respuesta:** se devuelve `respuesta`, el estado actualizado `datos`, la bandera `guardado` y el tiempo total `seconds`.
+
+### C. Máquina de Estados Lógica
+
+```
+                    ┌──────────────────────────────┐
+                    │ Faltan datos (nombre,        │
+                    │ apellido o cédula)           │
+                    └──────────────┬───────────────┘
+                                   │ usuario aporta datos
+                                   ▼
+                    ┌──────────────────────────────┐
+                    │ Datos incompletos            │
+                    │ → se piden los faltantes     │
+                    └──────────────┬───────────────┘
+                                   │ los 3 campos válidos
+                                   ▼
+                    ┌──────────────────────────────┐
+                    │ INSERT INTO personas         │
+                    └──────────────┬───────────────┘
+                          ┌────────┴────────┐
+                          │                 │
+                    éxito │                 │ cédula duplicada
+                          ▼                 ▼
+              ┌───────────────────┐  ┌──────────────────────────┐
+              │ "Datos guardados" │  │ "Esa cédula ya está      │
+              │ guardado = true   │  │ registrada"              │
+              │ datos → null      │  │ guardado = false         │
+              └───────────────────┘  └──────────────────────────┘
+```
+
+---
+
+## 4. Módulos y Componentes en Detalle
+
+### [Backend] `main.py`
+
+#### Configuración y constantes
+
+| Constante | Valor | Descripción |
+|-----------|-------|-------------|
+| `BASE_DIR` | Directorio de `main.py` | Base para resolver `.env` y `public/` |
+| `OLLAMA_URL` | `http://localhost:11434/api/chat` | Endpoint de chat de Ollama |
+| `PUBLIC_DIR` | `BASE_DIR / "public"` | Carpeta del frontend estático |
+| `DB_CONFIG` | host `localhost`, puerto `5432`, db `ganesha`, user `postgres`, password desde `.env`, `connect_timeout` 5 s | Configuración de PostgreSQL |
+| `SYSTEM_PROMPT` | Prompt de extracción | Instruye a extraer solo datos explícitos, no inventar, responder en español y no repetir |
+| `NATURAL_PROMPT` | Prompt conversacional | Instruye una respuesta natural, breve y amable para la segunda llamada |
+| `FORMAT` | JSON Schema | Contrato de salida estructurada de Ollama |
+
+#### Modelos Pydantic
+
+| Modelo | Campos | Uso |
+|--------|--------|-----|
+| `Message` | `role: str`, `content: str` | Mensajes del historial enviados por el frontend |
+| `Datos` | `nombre`, `apellido`, `cedula` (`str \| None`) | Estado acumulado de la persona |
+| `ChatRequest` | `model` (default `qwen2.5:3b`), `messages: list[Message]`, `datos: Datos` | Cuerpo de `POST /chat` |
+
+#### Funciones auxiliares
+
+| Función | Propósito |
+|---------|-----------|
+| `texto_limpio(valor)` | Devuelve el texto sin espacios o `None` si está vacío o no es cadena |
+| `cedula_valida(valor)` | Quita espacios y guiones; devuelve la cédula solo si cumple `^[0-9]{10}$` |
+| `pedir_dato(datos)` | Genera una frase natural y determinista pidiendo los campos faltantes |
+| `normalizar_texto(texto)` | Pasa a minúsculas, elimina tildes, signos y espacios redundantes para comparar textos |
+| `mensajes_persona_actual(messages)` | Descarta la conversación anterior al último `"Datos guardados"` |
+| `es_repeticion(respuesta, messages)` | Detecta si la respuesta copia al último usuario o repite la última respuesta del asistente |
+| `generar_respuesta_natural(model, messages, datos)` | Segunda llamada a Ollama sin salida estructurada; devuelve `None` si falla |
+| `guardar_persona(nombre, apellido, cedula)` | `INSERT` parametrizado en `personas` con commit explícito |
+
+#### Endpoints
+
+| Método | Ruta | Descripción | Respuesta |
+|--------|------|-------------|-----------|
+| `GET` | `/` | Sirve `public/index.html` | HTML |
+| `POST` | `/chat` | Extrae, valida y guarda los datos de la persona | JSON |
+| `GET` | `/docs` | Swagger UI automática de FastAPI | HTML |
+| `GET` | `/redoc` | ReDoc automática de FastAPI | HTML |
+
+> [!NOTE]
+> No se monta `public/` como directorio estático: solo se expone `index.html` mediante `FileResponse`. No existen endpoints para listar, editar o eliminar personas.
+
+---
+
+## 5. API `POST /chat`
+
+### A. Cuerpo de la petición
+
+```json
+{
+  "model": "qwen2.5:3b",
+  "messages": [
+    { "role": "assistant", "content": "Hola. Para registrarte, dime tu nombre, apellido y cédula." },
+    { "role": "user", "content": "Me llamo Ana Pérez, mi cédula es 1234567890" }
+  ],
+  "datos": {
+    "nombre": null,
+    "apellido": null,
+    "cedula": null
+  }
+}
+```
+
+| Campo | Tipo | Obligatorio | Descripción |
+|-------|------|-------------|-------------|
+| `model` | TEXT | No | Modelo de Ollama; por defecto `qwen2.5:3b` |
+| `messages` | ARRAY | Sí | Historial completo de la conversación (`role` + `content`) |
+| `datos` | OBJECT | No | Estado acumulado; por defecto los tres campos en `null` |
+
+### B. Cuerpo de la respuesta exitosa
+
+```json
+{
+  "respuesta": "Datos guardados",
+  "datos": {
+    "nombre": null,
+    "apellido": null,
+    "cedula": null
+  },
+  "guardado": true,
+  "seconds": 4.87
+}
+```
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `respuesta` | TEXT | Mensaje que se muestra en la burbuja del asistente |
+| `datos` | OBJECT | Estado actualizado de la persona; tras guardar vuelve a `null` |
+| `guardado` | BOOLEAN | `true` solo si se insertó una fila en PostgreSQL |
+| `seconds` | REAL | Tiempo total del endpoint en segundos (incluye IA y base de datos) |
+
+### C. Errores
+
+| Código | Condición | `detail` |
+|--------|-----------|----------|
+| `503` | Ollama no está corriendo (`ConnectError` / `ConnectTimeout`) | `Ollama no está corriendo` |
+| `504` | Ollama supera los 120 segundos | `Ollama tardó más de 120 segundos` |
+| `502` | Ollama responde con error HTTP (p. ej., modelo no descargado) | Mensaje devuelto por Ollama |
+| `502` | Ollama devuelve contenido que no es un objeto JSON válido | `Ollama devolvió una respuesta inválida` |
+| `503` | No se puede conectar con PostgreSQL | `No se pudo conectar con PostgreSQL` |
+| `500` | Error genérico de PostgreSQL al guardar | `Error al guardar en PostgreSQL` |
+
+> [!IMPORTANT]
+> La cédula duplicada **no** es un error HTTP: se captura `psycopg.errors.UniqueViolation` y se responde `200` con `respuesta = "Esa cédula ya está registrada"` y `guardado = false`.
+>
+> Una cédula con formato inválido tampoco es un error HTTP: se descarta, se mantiene el estado previo y se responde `200` con `"La cédula debe tener 10 dígitos. ¿Me la escribes de nuevo?"`.
+
+---
+
+## 6. Esquema de Datos
+
+### Tabla: `personas`
+
+Estructura mínima esperada por el backend. La unicidad de `cedula` es obligatoria para que la captura de `UniqueViolation` funcione.
+
+| Campo | Tipo | Restricción | Descripción | Ejemplo |
+|-------|------|-------------|-------------|---------|
+| `cedula` | `VARCHAR(10)` | PK / UNIQUE, NOT NULL | Documento de identidad validado a 10 dígitos | `1234567890` |
+| `nombre` | `TEXT` | NOT NULL | Nombre de la persona | `Ana` |
+| `apellido` | `TEXT` | NOT NULL | Apellido de la persona | `Pérez` |
+
+DDL de referencia:
+
+```sql
+CREATE TABLE personas (
+    cedula   VARCHAR(10) PRIMARY KEY,
+    nombre   TEXT NOT NULL,
+    apellido TEXT NOT NULL
+);
+```
+
+> [!NOTE]
+> El `INSERT` se ejecuta en el orden `(cedula, nombre, apellido)` y siempre con placeholders `%s`. El código nunca concatena SQL, por lo que no hay superficie de inyección SQL en el guardado.
+>
+> La tabla no almacena fecha de registro, estado ni identificador autoincremental. Si se requiere auditoría, debe ampliarse el esquema y actualizar `guardar_persona()`.
+
+---
+
+## 7. Frontend (`public/index.html`)
+
+### A. Estado en memoria
+
+| Variable | Tipo | Descripción |
+|----------|------|-------------|
+| `history` | ARRAY | Historial de mensajes enviado completo en cada petición; inicia con el saludo del asistente |
+| `datos` | OBJECT | Datos acumulados de la persona en curso |
+| `busy` | BOOLEAN | Bloquea envío, limpieza y cambio de modelo mientras hay una petición en vuelo |
+| `avisoTimer` | TIMER | Controla la desaparición del aviso de éxito a los 3 segundos |
+
+### B. Comportamiento
+
+1. **Saludo inicial:** `SALUDO = "Hola. Para registrarte, dime tu nombre, apellido y cédula."` se pinta como primera burbuja y primer mensaje del historial.
+2. **Envío:** al enviar, se añade el mensaje del usuario a `history`, se pinta su burbuja y aparece una burbuja temporal `"Pensando..."`.
+3. **Petición:** `fetch("/chat")` envía `{ model, messages, datos }`.
+4. **Éxito:** actualiza `datos` con la respuesta, reemplaza la burbuja temporal por la respuesta real y muestra debajo `modelo · N s`. Si `guardado` es `true`, aparece el aviso `✓ Datos guardados` durante 3 segundos.
+5. **Error:** elimina la burbuja temporal y la del usuario, revierte `history`, devuelve el texto al input y pinta una burbuja roja con el mensaje de error. Un `TypeError` se traduce como `"No se pudo conectar con el servidor"`.
+6. **Limpiar chat:** reinicia `history`, `datos`, el área de mensajes y el aviso; vuelve a pintar el saludo inicial.
+7. **Panel de estado:** muestra `Nombre: — | Apellido: — | Cédula: —` con los valores acumulados en tiempo real.
+
+### C. Detalles de interfaz
+
+| Elemento | Comportamiento |
+|----------|----------------|
+| Selector de modelo | Opciones `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b`; se deshabilita durante la petición |
+| Botón `Enviar` | Se deshabilita mientras `busy` es `true` |
+| Botón `Limpiar chat` | Reinicia la conversación y el estado |
+| Burbujas | `textContent` en lugar de `innerHTML` para evitar inyección de HTML |
+| Responsive | Ancho máximo de 860 px y adaptación a móviles por debajo de 600 px |
+| Accesibilidad | `aria-live="polite"` en mensajes y avisos, `aria-label` en el selector |
+
+> [!NOTE]
+> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial y los datos en curso. La persistencia real ocurre solo en PostgreSQL cuando se guarda una persona.
+
+---
+
+## 8. Reglas de Negocio y Heurísticas
+
+1. **La IA extrae; el backend decide:** Ollama solo propone `nombre`, `apellido`, `cedula` y `respuesta`. Las validaciones, la combinación de estado y la inserción en PostgreSQL las realiza siempre `main.py`.
+2. **Cédula de 10 dígitos:** `cedula_valida()` elimina espacios y guiones y exige exactamente 10 dígitos. Una cédula inválida nunca se guarda ni sustituye a una válida.
+3. **Nunca borrar datos con `null`:** la combinación usa `valor_nuevo or valor_previo`, de modo que una extracción incompleta no elimina información ya capturada.
+4. **Anti-repetición:** `es_repeticion()` compara la respuesta normalizada (sin tildes, signos ni mayúsculas) contra el último mensaje del usuario y la última respuesta del asistente. Si coincide, se considera eco.
+5. **Segunda llamada conversacional:** si hubo repetición o el usuario acaba de aportar datos y aún faltan campos, se pide una respuesta natural sin JSON. Si también repite, se usa `pedir_dato()` como fallback determinista.
+6. **Reinicio tras guardar:** al insertar correctamente, el backend responde `"Datos guardados"`, marca `guardado = true` y devuelve `datos` con los tres campos en `null`. El frontend refleja ese reinicio y el siguiente turno empieza una persona nueva.
+7. **Aislamiento por persona:** el string exacto `"Datos guardados"` actúa como marcador de corte. `mensajes_persona_actual()` ignora todo lo anterior a ese mensaje para que la IA no mezcle personas.
+8. **Determinismo:** ambas llamadas a Ollama usan `temperature: 0` para reducir variabilidad en la extracción y en las respuestas.
+9. **Salida estructurada:** `FORMAT` obliga al modelo a devolver un objeto con `nombre`, `apellido`, `cedula` y `respuesta`; los tres primeros admiten `null`.
+10. **Persistencia parametrizada:** `guardar_persona()` usa `%s` y `commit()` explícito; `psycopg.connect` se cierra con el context manager.
+
+> [!WARNING]
+> **Cédula duplicada persistente:** cuando PostgreSQL rechaza una cédula repetida, el estado `datos` **no se reinicia**. Si el usuario envía otro mensaje sin corregir la cédula, el backend vuelve a intentar el `INSERT` y responde de nuevo `"Esa cédula ya está registrada"`. Para registrarse, el usuario debe cambiar la cédula o usar `Limpiar chat`.
+
+---
+
+## 9. Instalación y Guía de Uso
+
+### A. Requisitos previos
+
+| Requisito | Versión / Nota |
+|-----------|----------------|
+| Python | 3.10 o superior (el código usa `str \| None` y `list[...]`) |
+| PostgreSQL | 13 o superior, con una base de datos llamada `ganesha` |
+| Ollama | Instalado y en ejecución en `http://localhost:11434` |
+| Modelo | `qwen2.5:3b` descargado (o el modelo que se elija en el frontend) |
+
+### B. Preparación del entorno
+
+```bash
+# 1. Clonar el repositorio y acceder a la carpeta
+git clone https://github.com/Leecsito/GANESHA.git
+cd GANESHA
+
+# 2. Crear entorno virtual (Windows)
+python -m venv venv
+.\venv\Scripts\activate
+
+# 3. Instalar dependencias
+pip install -r requirements.txt
+```
+
+### C. Configurar PostgreSQL
+
+```sql
+-- Desde psql o pgAdmin
+CREATE DATABASE ganesha;
+
+\c ganesha
+
+CREATE TABLE personas (
+    cedula   VARCHAR(10) PRIMARY KEY,
+    nombre   TEXT NOT NULL,
+    apellido TEXT NOT NULL
+);
+```
+
+Crear el archivo `.env` en la raíz del proyecto:
+
+```env
+DB_PASSWORD=tu_contraseña_de_postgres
+```
+
+> [!IMPORTANT]
+> `.env` está incluido en `.gitignore` y **nunca** debe subirse al repositorio. El código solo lee `DB_PASSWORD`; el resto de parámetros de conexión (`host`, `port`, `dbname`, `user`) está definido en `DB_CONFIG` dentro de `main.py`.
+
+### D. Preparar Ollama
+
+```bash
+# Iniciar el servicio (si no corre como servicio del sistema)
+ollama serve
+
+# En otra terminal, descargar el modelo por defecto
+ollama pull qwen2.5:3b
+
+# Verificar modelos disponibles
+ollama list
+```
+
+### E. Ejecutar la aplicación
+
+```bash
+python -m uvicorn main:app --reload
+```
+
+Abrir en el navegador:
+
+```
+http://127.0.0.1:8000
+```
+
+Documentación interactiva de la API:
+
+```
+http://127.0.0.1:8000/docs
+http://127.0.0.1:8000/redoc
+```
+
+### F. Uso del chat
+
+1. Elegir el modelo en el selector superior (debe existir en `ollama list`).
+2. Escribir un mensaje con el nombre, apellido y cédula, por ejemplo: `Me llamo Ana Pérez y mi cédula es 1234567890`.
+3. El panel inferior muestra los datos que se van capturando.
+4. Cuando los tres datos sean válidos, aparecerá `✓ Datos guardados` y el formulario quedará listo para una nueva persona.
+5. Usar `Limpiar chat` para reiniciar manualmente la conversación y el estado.
+
+### G. Prueba rápida con `curl`
+
+```bash
+curl -X POST http://127.0.0.1:8000/chat \
+  -H "Content-Type: application/json" \
+  -d "{\"model\":\"qwen2.5:3b\",\"messages\":[{\"role\":\"user\",\"content\":\"Me llamo Ana Pérez, cédula 1234567890\"}],\"datos\":{}}"
+```
+
+---
+
+## 10. Configuración y Variables
+
+| Variable / Constante | Ubicación | Valor por defecto | Descripción |
+|----------------------|-----------|-------------------|-------------|
+| `DB_PASSWORD` | `.env` | — (obligatoria) | Contraseña del usuario `postgres` |
+| `DB_CONFIG["host"]` | `main.py` | `localhost` | Host de PostgreSQL |
+| `DB_CONFIG["port"]` | `main.py` | `5432` | Puerto de PostgreSQL |
+| `DB_CONFIG["dbname"]` | `main.py` | `ganesha` | Nombre de la base de datos |
+| `DB_CONFIG["user"]` | `main.py` | `postgres` | Usuario de PostgreSQL |
+| `DB_CONFIG["connect_timeout"]` | `main.py` | `5` s | Timeout de conexión a la base de datos |
+| `OLLAMA_URL` | `main.py` | `http://localhost:11434/api/chat` | Endpoint de Ollama |
+| Timeout de Ollama | `main.py` | `120` s | Timeout de `httpx.AsyncClient` en ambas llamadas |
+| `temperature` | `main.py` | `0` | Determinismo de las respuestas |
+| Modelo por defecto | `main.py` / frontend | `qwen2.5:3b` | Modelo usado si el cliente no envía otro |
+| Modelos del selector | `public/index.html` | `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b` | Deben existir en Ollama para funcionar |
+
+---
+
+## 11. Deuda Técnica y Buenas Prácticas
+
+1. **Dependencias sin versionar:** `requirements.txt` no fija versiones. Se recomienda anclar versiones (`fastapi==...`, `psycopg[binary]==...`) para reproducibilidad.
+2. **Credenciales parcialmente hardcodeadas:** solo la contraseña se lee de `.env`; host, puerto, base de datos y usuario están en el código. Migrar todo a variables de entorno facilitaría despliegues.
+3. **Sin autenticación ni autorización:** cualquier cliente con acceso a la URL puede enviar mensajes y registrar personas. Es aceptable para uso local, no para exposición pública.
+4. **Sin CORS configurado:** el frontend se sirve desde el mismo origen que la API. Si se separa el frontend, será necesario añadir `CORSMiddleware`.
+5. **Sin rate limiting:** no hay límite de peticiones; un cliente podría saturar Ollama o PostgreSQL.
+6. **Sin logs ni auditoría:** no se registran peticiones, errores ni inserciones. Se recomienda logging estructurado y una columna de fecha de registro.
+7. **Sin migraciones ni ORM:** el esquema `personas` debe crearse manualmente. No existe un script de inicialización ni control de versiones del esquema.
+8. **Sin tests automatizados:** las validaciones y el flujo de estados no tienen cobertura. Sería prioritario probar `cedula_valida`, la combinación de datos y los casos de error HTTP.
+9. **Estado duplicado en el cliente:** `history` y `datos` viven solo en memoria; recargar la página pierde todo. Si se requiere continuidad, habría que persistir el estado o la sesión.
+10. **Marcador de protocolo frágil:** el string exacto `"Datos guardados"` se usa tanto para mostrar el éxito como para cortar el contexto en `mensajes_persona_actual()`. Si se cambia el texto en `main.py`, debe cambiarse también en `public/index.html`; de lo contrario se mezclarán personas.
+11. **Latencia de la segunda llamada:** cuando se activa `generar_respuesta_natural()`, cada turno puede duplicar el tiempo de respuesta. Es una decisión de calidad conversacional, no un bug.
+12. **Duplicado sin reinicio de estado:** ver la advertencia de la sección 8; conviene reiniciar `datos` o marcar la cédula como conflicto para evitar reintentos involuntarios.
+13. **Formato de cédula rígido:** solo se aceptan 10 dígitos. Si el registro debe admitir pasaportes u otros documentos, la regla debe parametrizarse.
+
+---
+
+## ⚠️ DIRECTIVA OBLIGATORIA DE MANTENIMIENTO DE DOCUMENTACIÓN
+
+> [!IMPORTANT]
+> **REGLA PERMANENTE DEL PROYECTO:**
+>
+> **Actualización obligatoria por cambios:** Cada vez que se realice cualquier modificación, refactorización o ampliación en el proyecto (por ejemplo: cambios en los prompts, validaciones, endpoints, modelos de Ollama, esquema de PostgreSQL, estructura del frontend o nuevos archivos), es **estrictamente obligatorio actualizar o incrementar este archivo `DOCUMENTACION.md`**. Ningún cambio de código o arquitectura se considerará finalizado sin haber reflejado sus nuevos conceptos, funciones, esquemas o parámetros dentro de esta documentación.
+>
+> **Corrección oportunista de inconsistencias:** Si durante la implementación de un cambio te encuentras con explicaciones confusas, desactualizadas o incorrectas en la documentación directamente relacionada con lo que estás tocando, corrígelas en ese mismo momento. No realices revisiones ni auditorías completas de todo el archivo para evitar consumo innecesario de tokens; únicamente subsana los errores puntuales que encuentres al paso.
+>
+> *"Con la idea de que la IA no tenga que revisar todo el proyecto, sino solo la documentación."*
