@@ -35,14 +35,6 @@ DB_CONFIG = {
 
 CIUDADANO_PRUEBA = "Ciudadano de prueba (generador)"
 
-TIPOS = [
-    "botadero clandestino",
-    "descarga al río",
-    "bache",
-    "alumbrado dañado",
-    "falta de agua",
-    "alcantarillado",
-]
 UBICACIONES = [f"Sector de prueba {i}" for i in range(1, 31)]
 URGENCIAS = ["baja", "media", "alta"]
 ESTILOS = [
@@ -57,7 +49,8 @@ EXTENSIONES = ["una frase", "dos o tres frases", "un párrafo corto"]
 PROMPT = """Eres un ciudadano de Riobamba, Ecuador, que escribe un mensaje por chat al Municipio para reportar un problema.
 
 Escribe UN solo mensaje con estas características:
-- Problema: {tipo}
+- Problema: {subcategoria}
+- Categoría: {categoria}
 - Lugar: {ubicacion}
 - Nivel de urgencia: {urgencia}
 - Estilo: {estilo}
@@ -96,6 +89,23 @@ def main() -> None:
 
     insertados = 0
     try:
+        # Cargar las subcategorías válidas del esquema nuevo
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT s.id, s.nombre, c.nombre
+                    FROM subcategorias s
+                    JOIN categorias c ON c.id = s.categoria_id
+                    ORDER BY c.nombre, s.nombre
+                    """
+                )
+                subcategorias = cur.fetchall()
+
+        if not subcategorias:
+            print("No hay subcategorías cargadas en la base de datos.")
+            return
+
         # Se reutiliza un ciudadano sintético para todos los reportes de prueba
         with conn.transaction():
             with conn.cursor() as cur:
@@ -116,14 +126,15 @@ def main() -> None:
         print(f"Ciudadano de prueba: id={ciudadano_id}")
 
         for i in range(1, CANTIDAD + 1):
-            tipo = random.choice(TIPOS)
+            subcategoria_id, subcategoria, categoria = random.choice(subcategorias)
             ubicacion = random.choice(UBICACIONES)
             urgencia = random.choice(URGENCIAS)
             estilo = random.choice(ESTILOS)
             extension = random.choice(EXTENSIONES)
 
             prompt = PROMPT.format(
-                tipo=tipo,
+                categoria=categoria,
+                subcategoria=subcategoria,
                 ubicacion=ubicacion,
                 urgencia=urgencia,
                 estilo=estilo,
@@ -146,13 +157,13 @@ def main() -> None:
                         cur.execute(
                             """
                             INSERT INTO reportes
-                                (ciudadano_id, tipo, ubicacion, urgencia, descripcion)
+                                (ciudadano_id, subcategoria_id, ubicacion, urgencia, descripcion)
                             VALUES (%s, %s, %s, %s, %s)
                             """,
-                            (ciudadano_id, tipo, ubicacion, urgencia, mensaje),
+                            (ciudadano_id, subcategoria_id, ubicacion, urgencia, mensaje),
                         )
                 insertados += 1
-                print(f"[{i}/{CANTIDAD}] {tipo} | {urgencia} | {ubicacion}")
+                print(f"[{i}/{CANTIDAD}] {categoria} | {subcategoria} | {urgencia} | {ubicacion}")
             except psycopg.Error as error:
                 print(f"[{i}/{CANTIDAD}] error de PostgreSQL: {error}")
     finally:

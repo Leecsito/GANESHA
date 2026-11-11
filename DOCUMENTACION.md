@@ -1,10 +1,10 @@
 # GANESHA — Documentación Técnica
 
-**Tipo:** Aplicación web de chat conversacional (módulo de registro) + esquema PostgreSQL para ciudadanos, funcionarios, reportes e historial de estados  
+**Tipo:** Aplicación web de chat conversacional (módulo de registro) + esquema PostgreSQL para categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados  
 **Backend:** FastAPI (Python)  
 **Frontend:** HTML, CSS y JavaScript estático (single page, sin frameworks)  
 **Motor de IA:** Ollama con modelos locales y salida estructurada JSON  
-**Base de datos:** PostgreSQL (`ganesha`): `ciudadanos`, `funcionarios`, `reportes` e `historial_estados`  
+**Base de datos:** PostgreSQL (`ganesha`): `categorias`, `subcategorias`, `ciudadanos`, `funcionarios`, `reportes` e `historial_estados`  
 **Entorno de ejecución:** Python 3.10+ (Windows / Linux)  
 **Control de versiones:** Git / GitHub (`Leecsito/GANESHA`)
 
@@ -26,7 +26,7 @@
 | **Motor de IA** | Ollama (`/api/chat`) | Extracción de datos y generación de respuestas conversacionales |
 | **Modelo por defecto** | `qwen2.5:3b` | Modelo local configurable desde el frontend |
 | **Frontend** | HTML5 + CSS3 + JavaScript vanilla | Interfaz de chat, estado de la conversación y feedback visual |
-| **Base de datos relacional** | PostgreSQL | Persistencia de ciudadanos, funcionarios, reportes e historial de estados |
+| **Base de datos relacional** | PostgreSQL | Persistencia de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados |
 | **Control de versiones** | Git / GitHub | Repositorio `Leecsito/GANESHA` |
 
 > [!NOTE]
@@ -266,11 +266,13 @@ GANESHA/
 ## 6. Esquema de Datos
 
 > [!WARNING]
-> **Esquema vigente en PostgreSQL** (base `ganesha`). La tabla `personas` fue reemplazada por el modelo de ciudadanos, funcionarios, reportes e historial de estados. El backend actual todavía referencia `personas`, así que el guardado del chat no funcionará hasta completar la migración.
+> **Esquema vigente en PostgreSQL** (base `ganesha`). La tabla `personas` fue reemplazada por el modelo de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados. El backend actual todavía referencia `personas`, así que el guardado del chat no funcionará hasta completar la migración.
 
 ### 6.1 Relaciones
 
 ```text
+categorias (1) ──< subcategorias (N)
+subcategorias (1) ──< reportes (N)
 ciudadanos (1) ──< reportes (N)
 funcionarios (1) ──< reportes (N)          # funcionario_id opcional
 reportes (1) ──< historial_estados (N)
@@ -279,12 +281,33 @@ funcionarios (1) ──< historial_estados (N)
 
 | Relación | Cardinalidad | Detalle |
 |----------|--------------|---------|
+| `categorias` → `subcategorias` | 1:N | `subcategorias.categoria_id` es obligatorio |
+| `subcategorias` → `reportes` | 1:N | `reportes.subcategoria_id` es obligatorio |
 | `ciudadanos` → `reportes` | 1:N | `reportes.ciudadano_id` es obligatorio |
 | `funcionarios` → `reportes` | 1:N | `reportes.funcionario_id` puede ser `NULL` (reporte sin asignar) |
 | `reportes` → `historial_estados` | 1:N | Cada cambio de estado pertenece a un reporte |
 | `funcionarios` → `historial_estados` | 1:N | El funcionario que realizó el cambio es obligatorio |
 
 ### 6.2 Tablas
+
+#### `categorias`
+
+| Campo | Tipo | Restricción | Descripción |
+|-------|------|-------------|-------------|
+| `id` | `SERIAL` | PK, NOT NULL | Identificador autoincremental |
+| `nombre` | `VARCHAR(50)` | NOT NULL, UNIQUE | Nombre de la categoría |
+| `descripcion` | `TEXT` | NOT NULL | Descripción de la categoría |
+
+#### `subcategorias`
+
+| Campo | Tipo | Restricción | Descripción |
+|-------|------|-------------|-------------|
+| `id` | `SERIAL` | PK, NOT NULL | Identificador autoincremental |
+| `categoria_id` | `INTEGER` | NOT NULL, FK → `categorias(id)` | Categoría a la que pertenece |
+| `nombre` | `VARCHAR(60)` | NOT NULL | Nombre de la subcategoría |
+| `descripcion` | `TEXT` | NOT NULL | Descripción de la subcategoría |
+
+> La combinación `(categoria_id, nombre)` es única.
 
 #### `ciudadanos`
 
@@ -313,7 +336,7 @@ funcionarios (1) ──< historial_estados (N)
 | `id` | `SERIAL` | PK, NOT NULL | Identificador autoincremental |
 | `ciudadano_id` | `INTEGER` | NOT NULL, FK → `ciudadanos(id)` | Ciudadano que crea el reporte |
 | `funcionario_id` | `INTEGER` | NULL, FK → `funcionarios(id)` | Funcionario asignado, si existe |
-| `tipo` | `VARCHAR(50)` | NOT NULL | Tipo de reporte |
+| `subcategoria_id` | `INTEGER` | NOT NULL, FK → `subcategorias(id)` | Subcategoría del problema |
 | `ubicacion` | `TEXT` | NOT NULL | Dirección o descripción del lugar |
 | `latitud` | `DOUBLE PRECISION` | NULL | Coordenada geográfica |
 | `longitud` | `DOUBLE PRECISION` | NULL | Coordenada geográfica |
@@ -336,6 +359,20 @@ funcionarios (1) ──< historial_estados (N)
 ### 6.3 DDL de referencia
 
 ```sql
+CREATE TABLE categorias (
+    id          SERIAL PRIMARY KEY,
+    nombre      VARCHAR(50) NOT NULL UNIQUE,
+    descripcion TEXT NOT NULL
+);
+
+CREATE TABLE subcategorias (
+    id           SERIAL PRIMARY KEY,
+    categoria_id INTEGER NOT NULL REFERENCES categorias(id),
+    nombre       VARCHAR(60) NOT NULL,
+    descripcion  TEXT NOT NULL,
+    UNIQUE (categoria_id, nombre)
+);
+
 CREATE TABLE ciudadanos (
     id        SERIAL PRIMARY KEY,
     nombre    VARCHAR(100) NOT NULL,
@@ -356,7 +393,7 @@ CREATE TABLE reportes (
     id             SERIAL PRIMARY KEY,
     ciudadano_id   INTEGER NOT NULL REFERENCES ciudadanos(id),
     funcionario_id INTEGER REFERENCES funcionarios(id),
-    tipo           VARCHAR(50) NOT NULL,
+    subcategoria_id INTEGER NOT NULL REFERENCES subcategorias(id),
     ubicacion      TEXT NOT NULL,
     latitud        DOUBLE PRECISION,
     longitud       DOUBLE PRECISION,
@@ -377,14 +414,31 @@ CREATE TABLE historial_estados (
 );
 ```
 
+La migración aplicada carga las categorías y subcategorías de referencia (10 y 55 filas respectivamente):
+
+| Categoría | Subcategorías |
+|-----------|---------------|
+| Agua y alcantarillado | 10 |
+| Vías y tránsito | 8 |
+| Alumbrado público | 4 |
+| Residuos | 6 |
+| Contaminación | 7 |
+| Áreas verdes | 6 |
+| Animales | 5 |
+| Espacio público | 4 |
+| Riesgos | 4 |
+| Otros | 1 |
+
 ### 6.4 Notas de integridad
 
 - Las claves foráneas no declaran `ON DELETE`; por defecto PostgreSQL aplica `NO ACTION` y no permite borrar filas referenciadas.
+- `categorias.nombre` es único; `subcategorias` tiene la restricción única `(categoria_id, nombre)`.
+- `reportes.subcategoria_id` es obligatorio; la antigua columna `reportes.tipo` ya no existe.
 - `funcionarios.correo` es único. `reportes.funcionario_id` es opcional; en `historial_estados` el funcionario es obligatorio.
 - `reportes.urgencia` y `reportes.estado` tienen `CHECK`; `historial_estados.estado_nuevo` no lo tiene actualmente.
 - `password_hash` debe almacenar un hash, nunca una contraseña en texto plano.
 - Las claves foráneas no tienen índices explícitos; conviene añadirlos para consultas por ciudadano, reporte o funcionario.
-- El nuevo modelo no incluye `apellido` ni `cedula`, campos que captura el chat actual. La migración del backend debe definir cómo se mapearán (por ejemplo, ampliando `ciudadanos` o cambiando el flujo de registro).
+- El nuevo modelo no incluye `apellido` ni `cedula`, campos que captura el chat actual, y `reportes` exige `subcategoria_id`, `ubicacion`, `urgencia` y `descripcion`. La migración del backend debe definir el mapeo funcional.
 - `personas` ya no existe en la base actual; el chat no puede guardar hasta que `guardar_persona()` se migre al nuevo esquema.
 
 ---
@@ -429,7 +483,7 @@ CREATE TABLE historial_estados (
 ## 8. Reglas de Negocio y Heurísticas
 
 > [!NOTE]
-> Las reglas siguientes describen el flujo actual del chat, que todavía usa la tabla heredada `personas`. El esquema vigente (sección 6) es el nuevo modelo de ciudadanos, funcionarios, reportes e historial; la integración del backend está pendiente.
+> Las reglas siguientes describen el flujo actual del chat, que todavía usa la tabla heredada `personas`. El esquema vigente (sección 6) es el nuevo modelo de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial; la integración del backend está pendiente.
 
 1. **La IA extrae; el backend decide:** Ollama solo propone `nombre`, `apellido`, `cedula` y `respuesta`. Las validaciones, la combinación de estado y la inserción en PostgreSQL las realiza siempre `main.py`.
 2. **Cédula de 10 dígitos:** `cedula_valida()` elimina espacios y guiones y exige exactamente 10 dígitos. Una cédula inválida nunca se guarda ni sustituye a una válida.
@@ -481,6 +535,20 @@ CREATE DATABASE ganesha;
 
 \c ganesha
 
+CREATE TABLE categorias (
+    id          SERIAL PRIMARY KEY,
+    nombre      VARCHAR(50) NOT NULL UNIQUE,
+    descripcion TEXT NOT NULL
+);
+
+CREATE TABLE subcategorias (
+    id           SERIAL PRIMARY KEY,
+    categoria_id INTEGER NOT NULL REFERENCES categorias(id),
+    nombre       VARCHAR(60) NOT NULL,
+    descripcion  TEXT NOT NULL,
+    UNIQUE (categoria_id, nombre)
+);
+
 CREATE TABLE ciudadanos (
     id        SERIAL PRIMARY KEY,
     nombre    VARCHAR(100) NOT NULL,
@@ -501,7 +569,7 @@ CREATE TABLE reportes (
     id             SERIAL PRIMARY KEY,
     ciudadano_id   INTEGER NOT NULL REFERENCES ciudadanos(id),
     funcionario_id INTEGER REFERENCES funcionarios(id),
-    tipo           VARCHAR(50) NOT NULL,
+    subcategoria_id INTEGER NOT NULL REFERENCES subcategorias(id),
     ubicacion      TEXT NOT NULL,
     latitud        DOUBLE PRECISION,
     longitud       DOUBLE PRECISION,
@@ -521,6 +589,9 @@ CREATE TABLE historial_estados (
     cambiado_en     TIMESTAMP NOT NULL DEFAULT NOW()
 );
 ```
+
+> [!NOTE]
+> La base aplicada incluye las 10 categorías y 55 subcategorías de referencia de la sección 6.3. Si se recrea la base desde cero, hay que cargar ese seed; de lo contrario el generador no encontrará subcategorías.
 
 > [!WARNING]
 > Este es el esquema vigente. El backend actual todavía ejecuta `INSERT INTO personas`; para que el chat guarde, primero hay que migrar `guardar_persona()` al nuevo modelo (ver sección 6).
@@ -599,11 +670,14 @@ python generar_datos_prueba.py 10
 
 Comportamiento:
 
+- Carga las categorías/subcategorías existentes y elige una subcategoría al azar para cada reporte.
 - Crea o reutiliza el ciudadano `"Ciudadano de prueba (generador)"`.
-- Inserta en `reportes`: `ciudadano_id`, `tipo`, `ubicacion`, `urgencia` y `descripcion`.
+- Inserta en `reportes`: `ciudadano_id`, `subcategoria_id`, `ubicacion`, `urgencia` y `descripcion`.
+- La categoría y la subcategoría elegidas se usan para construir el prompt; no se almacena un texto de tipo porque la relación es por `subcategoria_id`.
 - Deja `funcionario_id`, `latitud` y `longitud` en `NULL`; `estado` queda en `pendiente` por defecto.
 - No crea funcionarios ni registros en `historial_estados`.
 - Los valores de estilo, extensión y modelo solo se usan para construir el prompt; no se almacenan porque el esquema no tiene esas columnas.
+- Si no hay subcategorías cargadas, termina con un mensaje claro.
 - Si Ollama falla o devuelve una respuesta vacía, omite ese reporte y continúa.
 - Cada inserción es parametrizada y se ejecuta en su propia transacción.
 
@@ -638,14 +712,14 @@ Comportamiento:
 4. **Sin CORS configurado:** el frontend se sirve desde el mismo origen que la API. Si se separa el frontend, será necesario añadir `CORSMiddleware`.
 5. **Sin rate limiting:** no hay límite de peticiones; un cliente podría saturar Ollama o PostgreSQL.
 6. **Sin logs ni auditoría:** no se registran peticiones ni errores. Las tablas nuevas sí tienen marcas de tiempo (`creado_en`, `cambiado_en`), pero no existe logging de aplicación ni auditoría de accesos.
-7. **Sin migraciones ni ORM:** el esquema vigente (cuatro tablas) se creó manualmente. No existe un script de inicialización ni control de versiones del esquema; además, el backend aún apunta a la tabla eliminada `personas`.
+7. **Sin migraciones ni ORM:** el esquema vigente (seis tablas) se creó manualmente. No existe un script de inicialización ni control de versiones del esquema; además, el backend aún apunta a la tabla eliminada `personas`.
 8. **Sin tests automatizados:** las validaciones y el flujo de estados no tienen cobertura. Sería prioritario probar `cedula_valida`, la combinación de datos y los casos de error HTTP.
 9. **Estado duplicado en el cliente:** `history` y `datos` viven solo en memoria; recargar la página pierde todo. Si se requiere continuidad, habría que persistir el estado o la sesión.
 10. **Marcador de protocolo frágil:** el string exacto `"Datos guardados"` se usa tanto para mostrar el éxito como para cortar el contexto en `mensajes_persona_actual()`. Si se cambia el texto en `main.py`, debe cambiarse también en `public/index.html`; de lo contrario se mezclarán personas.
 11. **Latencia de la segunda llamada:** cuando se activa `generar_respuesta_natural()`, cada turno puede duplicar el tiempo de respuesta. Es una decisión de calidad conversacional, no un bug.
 12. **Duplicado sin reinicio de estado:** ver la advertencia de la sección 8; conviene reiniciar `datos` o marcar la cédula como conflicto para evitar reintentos involuntarios.
 13. **Formato de cédula rígido:** solo se aceptan 10 dígitos. Si el registro debe admitir pasaportes u otros documentos, la regla debe parametrizarse.
-14. **Desalineación esquema-backend:** el chat captura `nombre`, `apellido` y `cedula`, pero el nuevo modelo no tiene `apellido` ni `cedula` en `ciudadanos` y `reportes` exige `tipo`, `ubicacion`, `urgencia` y `descripcion`. Antes de migrar hay que definir el mapeo funcional.
+14. **Desalineación esquema-backend:** el chat captura `nombre`, `apellido` y `cedula`, pero el nuevo modelo no tiene `apellido` ni `cedula` en `ciudadanos` y `reportes` exige `subcategoria_id`, `ubicacion`, `urgencia` y `descripcion`. Antes de migrar hay que definir el mapeo funcional.
 
 ---
 
