@@ -1,12 +1,15 @@
 # GANESHA — Documentación Técnica
 
-**Tipo:** Aplicación web de chat conversacional para captura, validación y registro de personas (nombre, apellido y cédula)  
+**Tipo:** Aplicación web de chat conversacional (módulo de registro) + esquema PostgreSQL para ciudadanos, funcionarios, reportes e historial de estados  
 **Backend:** FastAPI (Python)  
 **Frontend:** HTML, CSS y JavaScript estático (single page, sin frameworks)  
 **Motor de IA:** Ollama con modelos locales y salida estructurada JSON  
-**Base de datos:** PostgreSQL (tabla `personas`)  
+**Base de datos:** PostgreSQL (`ganesha`): `ciudadanos`, `funcionarios`, `reportes` e `historial_estados`  
 **Entorno de ejecución:** Python 3.10+ (Windows / Linux)  
 **Control de versiones:** Git / GitHub (`Leecsito/GANESHA`)
+
+> [!IMPORTANT]
+> **Estado del esquema:** la base `ganesha` fue actualizada y ya no contiene la tabla `personas`. El backend de chat (`main.py`) todavía ejecuta `INSERT INTO personas`, por lo que el guardado quedará pendiente hasta migrar el código al nuevo esquema. Las secciones 3, 4, 5, 7 y 8 describen el código actual; la sección 6 documenta el esquema vigente.
 
 ---
 
@@ -23,7 +26,7 @@
 | **Motor de IA** | Ollama (`/api/chat`) | Extracción de datos y generación de respuestas conversacionales |
 | **Modelo por defecto** | `qwen2.5:3b` | Modelo local configurable desde el frontend |
 | **Frontend** | HTML5 + CSS3 + JavaScript vanilla | Interfaz de chat, estado de la conversación y feedback visual |
-| **Base de datos relacional** | PostgreSQL | Persistencia de las personas registradas |
+| **Base de datos relacional** | PostgreSQL | Persistencia de ciudadanos, funcionarios, reportes e historial de estados |
 | **Control de versiones** | Git / GitHub | Repositorio `Leecsito/GANESHA` |
 
 > [!NOTE]
@@ -93,6 +96,9 @@ GANESHA/
 └──────────────────────────────┘     └──────────────────────────────┘
 ```
 
+> [!NOTE]
+> El diagrama refleja el código actual de `main.py`, que todavía apunta a la tabla heredada `personas`. El esquema vigente de PostgreSQL es el de la sección 6 y no incluye esa tabla; la migración del backend está pendiente.
+
 ### B. Flujo de una Petición (`POST /chat`)
 
 1. **Entrada:** el frontend envía el historial completo de mensajes y el estado acumulado `datos` (`nombre`, `apellido`, `cedula`).
@@ -102,7 +108,7 @@ GANESHA/
 5. **Validación de la extracción:** si Ollama devuelve un JSON inválido o no es un objeto, se responde `502`. Si devuelve una cédula no vacía pero inválida, se descarta y se pide de nuevo.
 6. **Combinación de datos:** los valores nuevos solo sustituyen a los previos si son válidos; un `null` del modelo nunca borra un dato ya recogido.
 7. **Respuesta conversacional opcional:** si el modelo repite el mensaje del usuario o su propia respuesta anterior, o si el usuario acaba de aportar datos y aún faltan campos, se realiza una segunda llamada a Ollama con `NATURAL_PROMPT` (sin `format`). Si esa respuesta también es repetitiva, se usa la frase determinista de `pedir_dato()`.
-8. **Guardado:** si `nombre`, `apellido` y `cedula` están completos y la cédula es válida, se ejecuta el `INSERT` en PostgreSQL dentro de `asyncio.to_thread` para no bloquear el event loop.
+8. **Guardado (código actual):** si `nombre`, `apellido` y `cedula` están completos y la cédula es válida, se ejecuta el `INSERT` en la tabla heredada `personas` dentro de `asyncio.to_thread` para no bloquear el event loop. Este paso está pendiente de migración al esquema vigente (sección 6).
 9. **Respuesta:** se devuelve `respuesta`, el estado actualizado `datos`, la bandera `guardado` y el tiempo total `seconds`.
 
 ### C. Máquina de Estados Lógica
@@ -171,7 +177,7 @@ GANESHA/
 | `mensajes_persona_actual(messages)` | Descarta la conversación anterior al último `"Datos guardados"` |
 | `es_repeticion(respuesta, messages)` | Detecta si la respuesta copia al último usuario o repite la última respuesta del asistente |
 | `generar_respuesta_natural(model, messages, datos)` | Segunda llamada a Ollama sin salida estructurada; devuelve `None` si falla |
-| `guardar_persona(nombre, apellido, cedula)` | `INSERT` parametrizado en `personas` con commit explícito |
+| `guardar_persona(nombre, apellido, cedula)` | `INSERT` parametrizado en la tabla heredada `personas` con commit explícito; pendiente de migrar al nuevo esquema |
 
 #### Endpoints
 
@@ -250,34 +256,134 @@ GANESHA/
 >
 > Una cédula con formato inválido tampoco es un error HTTP: se descarta, se mantiene el estado previo y se responde `200` con `"La cédula debe tener 10 dígitos. ¿Me la escribes de nuevo?"`.
 
+> [!WARNING]
+> El flujo de guardado descrito corresponde al código previo a la actualización del esquema. La base `ganesha` ya no contiene `personas`; por tanto, `guardar_persona()` debe migrarse a las tablas de la sección 6 antes de que el chat vuelva a guardar registros.
+
 ---
 
 ## 6. Esquema de Datos
 
-### Tabla: `personas`
+> [!WARNING]
+> **Esquema vigente en PostgreSQL** (base `ganesha`). La tabla `personas` fue reemplazada por el modelo de ciudadanos, funcionarios, reportes e historial de estados. El backend actual todavía referencia `personas`, así que el guardado del chat no funcionará hasta completar la migración.
 
-Estructura mínima esperada por el backend. La unicidad de `cedula` es obligatoria para que la captura de `UniqueViolation` funcione.
+### 6.1 Relaciones
 
-| Campo | Tipo | Restricción | Descripción | Ejemplo |
-|-------|------|-------------|-------------|---------|
-| `cedula` | `VARCHAR(10)` | PK / UNIQUE, NOT NULL | Documento de identidad validado a 10 dígitos | `1234567890` |
-| `nombre` | `TEXT` | NOT NULL | Nombre de la persona | `Ana` |
-| `apellido` | `TEXT` | NOT NULL | Apellido de la persona | `Pérez` |
+```text
+ciudadanos (1) ──< reportes (N)
+funcionarios (1) ──< reportes (N)          # funcionario_id opcional
+reportes (1) ──< historial_estados (N)
+funcionarios (1) ──< historial_estados (N)
+```
 
-DDL de referencia:
+| Relación | Cardinalidad | Detalle |
+|----------|--------------|---------|
+| `ciudadanos` → `reportes` | 1:N | `reportes.ciudadano_id` es obligatorio |
+| `funcionarios` → `reportes` | 1:N | `reportes.funcionario_id` puede ser `NULL` (reporte sin asignar) |
+| `reportes` → `historial_estados` | 1:N | Cada cambio de estado pertenece a un reporte |
+| `funcionarios` → `historial_estados` | 1:N | El funcionario que realizó el cambio es obligatorio |
+
+### 6.2 Tablas
+
+#### `ciudadanos`
+
+| Campo | Tipo | Restricción | Descripción |
+|-------|------|-------------|-------------|
+| `id` | `SERIAL` | PK, NOT NULL | Identificador autoincremental |
+| `nombre` | `VARCHAR(100)` | NOT NULL | Nombre del ciudadano |
+| `telefono` | `VARCHAR(20)` | NULL | Teléfono de contacto |
+| `correo` | `VARCHAR(100)` | NULL | Correo electrónico |
+| `creado_en` | `TIMESTAMP` | NOT NULL, DEFAULT `NOW()` | Fecha de alta |
+
+#### `funcionarios`
+
+| Campo | Tipo | Restricción | Descripción |
+|-------|------|-------------|-------------|
+| `id` | `SERIAL` | PK, NOT NULL | Identificador autoincremental |
+| `nombre` | `VARCHAR(100)` | NOT NULL | Nombre del funcionario |
+| `correo` | `VARCHAR(100)` | NOT NULL, UNIQUE | Correo de acceso |
+| `password_hash` | `TEXT` | NOT NULL | Hash de contraseña; nunca texto plano |
+| `creado_en` | `TIMESTAMP` | NOT NULL, DEFAULT `NOW()` | Fecha de alta |
+
+#### `reportes`
+
+| Campo | Tipo | Restricción | Descripción |
+|-------|------|-------------|-------------|
+| `id` | `SERIAL` | PK, NOT NULL | Identificador autoincremental |
+| `ciudadano_id` | `INTEGER` | NOT NULL, FK → `ciudadanos(id)` | Ciudadano que crea el reporte |
+| `funcionario_id` | `INTEGER` | NULL, FK → `funcionarios(id)` | Funcionario asignado, si existe |
+| `tipo` | `VARCHAR(50)` | NOT NULL | Tipo de reporte |
+| `ubicacion` | `TEXT` | NOT NULL | Dirección o descripción del lugar |
+| `latitud` | `DOUBLE PRECISION` | NULL | Coordenada geográfica |
+| `longitud` | `DOUBLE PRECISION` | NULL | Coordenada geográfica |
+| `urgencia` | `VARCHAR(10)` | NOT NULL, CHECK `baja`, `media`, `alta` | Nivel de urgencia |
+| `descripcion` | `TEXT` | NOT NULL | Detalle del reporte |
+| `estado` | `VARCHAR(15)` | NOT NULL, DEFAULT `'pendiente'`, CHECK `pendiente`, `en atencion`, `cerrada` | Estado actual |
+| `creado_en` | `TIMESTAMP` | NOT NULL, DEFAULT `NOW()` | Fecha de creación |
+
+#### `historial_estados`
+
+| Campo | Tipo | Restricción | Descripción |
+|-------|------|-------------|-------------|
+| `id` | `SERIAL` | PK, NOT NULL | Identificador autoincremental |
+| `reporte_id` | `INTEGER` | NOT NULL, FK → `reportes(id)` | Reporte afectado |
+| `funcionario_id` | `INTEGER` | NOT NULL, FK → `funcionarios(id)` | Funcionario que cambió el estado |
+| `estado_anterior` | `VARCHAR(15)` | NULL | Estado previo; `NULL` en el alta |
+| `estado_nuevo` | `VARCHAR(15)` | NOT NULL | Estado nuevo (sin CHECK en el esquema actual) |
+| `cambiado_en` | `TIMESTAMP` | NOT NULL, DEFAULT `NOW()` | Fecha del cambio |
+
+### 6.3 DDL de referencia
 
 ```sql
-CREATE TABLE personas (
-    cedula   VARCHAR(10) PRIMARY KEY,
-    nombre   TEXT NOT NULL,
-    apellido TEXT NOT NULL
+CREATE TABLE ciudadanos (
+    id        SERIAL PRIMARY KEY,
+    nombre    VARCHAR(100) NOT NULL,
+    telefono  VARCHAR(20),
+    correo    VARCHAR(100),
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE funcionarios (
+    id            SERIAL PRIMARY KEY,
+    nombre        VARCHAR(100) NOT NULL,
+    correo        VARCHAR(100) NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    creado_en     TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE reportes (
+    id             SERIAL PRIMARY KEY,
+    ciudadano_id   INTEGER NOT NULL REFERENCES ciudadanos(id),
+    funcionario_id INTEGER REFERENCES funcionarios(id),
+    tipo           VARCHAR(50) NOT NULL,
+    ubicacion      TEXT NOT NULL,
+    latitud        DOUBLE PRECISION,
+    longitud       DOUBLE PRECISION,
+    urgencia       VARCHAR(10) NOT NULL CHECK (urgencia IN ('baja', 'media', 'alta')),
+    descripcion    TEXT NOT NULL,
+    estado         VARCHAR(15) NOT NULL DEFAULT 'pendiente'
+                   CHECK (estado IN ('pendiente', 'en atencion', 'cerrada')),
+    creado_en      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE historial_estados (
+    id              SERIAL PRIMARY KEY,
+    reporte_id      INTEGER NOT NULL REFERENCES reportes(id),
+    funcionario_id  INTEGER NOT NULL REFERENCES funcionarios(id),
+    estado_anterior VARCHAR(15),
+    estado_nuevo    VARCHAR(15) NOT NULL,
+    cambiado_en     TIMESTAMP NOT NULL DEFAULT NOW()
 );
 ```
 
-> [!NOTE]
-> El `INSERT` se ejecuta en el orden `(cedula, nombre, apellido)` y siempre con placeholders `%s`. El código nunca concatena SQL, por lo que no hay superficie de inyección SQL en el guardado.
->
-> La tabla no almacena fecha de registro, estado ni identificador autoincremental. Si se requiere auditoría, debe ampliarse el esquema y actualizar `guardar_persona()`.
+### 6.4 Notas de integridad
+
+- Las claves foráneas no declaran `ON DELETE`; por defecto PostgreSQL aplica `NO ACTION` y no permite borrar filas referenciadas.
+- `funcionarios.correo` es único. `reportes.funcionario_id` es opcional; en `historial_estados` el funcionario es obligatorio.
+- `reportes.urgencia` y `reportes.estado` tienen `CHECK`; `historial_estados.estado_nuevo` no lo tiene actualmente.
+- `password_hash` debe almacenar un hash, nunca una contraseña en texto plano.
+- Las claves foráneas no tienen índices explícitos; conviene añadirlos para consultas por ciudadano, reporte o funcionario.
+- El nuevo modelo no incluye `apellido` ni `cedula`, campos que captura el chat actual. La migración del backend debe definir cómo se mapearán (por ejemplo, ampliando `ciudadanos` o cambiando el flujo de registro).
+- `personas` ya no existe en la base actual; el chat no puede guardar hasta que `guardar_persona()` se migre al nuevo esquema.
 
 ---
 
@@ -314,11 +420,14 @@ CREATE TABLE personas (
 | Accesibilidad | `aria-live="polite"` en mensajes y avisos, `aria-label` en el selector |
 
 > [!NOTE]
-> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial y los datos en curso. La persistencia real ocurre solo en PostgreSQL cuando se guarda una persona.
+> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial y los datos en curso. La persistencia real está en PostgreSQL; con el esquema vigente (sección 6), el guardado del chat queda pendiente de migración porque `personas` ya no existe.
 
 ---
 
 ## 8. Reglas de Negocio y Heurísticas
+
+> [!NOTE]
+> Las reglas siguientes describen el flujo actual del chat, que todavía usa la tabla heredada `personas`. El esquema vigente (sección 6) es el nuevo modelo de ciudadanos, funcionarios, reportes e historial; la integración del backend está pendiente.
 
 1. **La IA extrae; el backend decide:** Ollama solo propone `nombre`, `apellido`, `cedula` y `respuesta`. Las validaciones, la combinación de estado y la inserción en PostgreSQL las realiza siempre `main.py`.
 2. **Cédula de 10 dígitos:** `cedula_valida()` elimina espacios y guiones y exige exactamente 10 dígitos. Una cédula inválida nunca se guarda ni sustituye a una válida.
@@ -370,12 +479,49 @@ CREATE DATABASE ganesha;
 
 \c ganesha
 
-CREATE TABLE personas (
-    cedula   VARCHAR(10) PRIMARY KEY,
-    nombre   TEXT NOT NULL,
-    apellido TEXT NOT NULL
+CREATE TABLE ciudadanos (
+    id        SERIAL PRIMARY KEY,
+    nombre    VARCHAR(100) NOT NULL,
+    telefono  VARCHAR(20),
+    correo    VARCHAR(100),
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE funcionarios (
+    id            SERIAL PRIMARY KEY,
+    nombre        VARCHAR(100) NOT NULL,
+    correo        VARCHAR(100) NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    creado_en     TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE reportes (
+    id             SERIAL PRIMARY KEY,
+    ciudadano_id   INTEGER NOT NULL REFERENCES ciudadanos(id),
+    funcionario_id INTEGER REFERENCES funcionarios(id),
+    tipo           VARCHAR(50) NOT NULL,
+    ubicacion      TEXT NOT NULL,
+    latitud        DOUBLE PRECISION,
+    longitud       DOUBLE PRECISION,
+    urgencia       VARCHAR(10) NOT NULL CHECK (urgencia IN ('baja', 'media', 'alta')),
+    descripcion    TEXT NOT NULL,
+    estado         VARCHAR(15) NOT NULL DEFAULT 'pendiente'
+                   CHECK (estado IN ('pendiente', 'en atencion', 'cerrada')),
+    creado_en      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE historial_estados (
+    id              SERIAL PRIMARY KEY,
+    reporte_id      INTEGER NOT NULL REFERENCES reportes(id),
+    funcionario_id  INTEGER NOT NULL REFERENCES funcionarios(id),
+    estado_anterior VARCHAR(15),
+    estado_nuevo    VARCHAR(15) NOT NULL,
+    cambiado_en     TIMESTAMP NOT NULL DEFAULT NOW()
 );
 ```
+
+> [!WARNING]
+> Este es el esquema vigente. El backend actual todavía ejecuta `INSERT INTO personas`; para que el chat guarde, primero hay que migrar `guardar_persona()` al nuevo modelo (ver sección 6).
 
 Crear el archivo `.env` en la raíz del proyecto:
 
@@ -423,8 +569,11 @@ http://127.0.0.1:8000/redoc
 1. Elegir el modelo en el selector superior (debe existir en `ollama list`).
 2. Escribir un mensaje con el nombre, apellido y cédula, por ejemplo: `Me llamo Ana Pérez y mi cédula es 1234567890`.
 3. El panel inferior muestra los datos que se van capturando.
-4. Cuando los tres datos sean válidos, aparecerá `✓ Datos guardados` y el formulario quedará listo para una nueva persona.
+4. Cuando los tres datos sean válidos y el backend esté migrado al esquema vigente, aparecerá `✓ Datos guardados` y el formulario quedará listo para una nueva persona.
 5. Usar `Limpiar chat` para reiniciar manualmente la conversación y el estado.
+
+> [!NOTE]
+> El guardado del chat requiere completar la migración al esquema vigente (sección 6). Mientras tanto, la conversación funciona, pero el `INSERT` fallará porque `personas` ya no existe.
 
 ### G. Prueba rápida con `curl`
 
@@ -461,14 +610,15 @@ curl -X POST http://127.0.0.1:8000/chat \
 3. **Sin autenticación ni autorización:** cualquier cliente con acceso a la URL puede enviar mensajes y registrar personas. Es aceptable para uso local, no para exposición pública.
 4. **Sin CORS configurado:** el frontend se sirve desde el mismo origen que la API. Si se separa el frontend, será necesario añadir `CORSMiddleware`.
 5. **Sin rate limiting:** no hay límite de peticiones; un cliente podría saturar Ollama o PostgreSQL.
-6. **Sin logs ni auditoría:** no se registran peticiones, errores ni inserciones. Se recomienda logging estructurado y una columna de fecha de registro.
-7. **Sin migraciones ni ORM:** el esquema `personas` debe crearse manualmente. No existe un script de inicialización ni control de versiones del esquema.
+6. **Sin logs ni auditoría:** no se registran peticiones ni errores. Las tablas nuevas sí tienen marcas de tiempo (`creado_en`, `cambiado_en`), pero no existe logging de aplicación ni auditoría de accesos.
+7. **Sin migraciones ni ORM:** el esquema vigente (cuatro tablas) se creó manualmente. No existe un script de inicialización ni control de versiones del esquema; además, el backend aún apunta a la tabla eliminada `personas`.
 8. **Sin tests automatizados:** las validaciones y el flujo de estados no tienen cobertura. Sería prioritario probar `cedula_valida`, la combinación de datos y los casos de error HTTP.
 9. **Estado duplicado en el cliente:** `history` y `datos` viven solo en memoria; recargar la página pierde todo. Si se requiere continuidad, habría que persistir el estado o la sesión.
 10. **Marcador de protocolo frágil:** el string exacto `"Datos guardados"` se usa tanto para mostrar el éxito como para cortar el contexto en `mensajes_persona_actual()`. Si se cambia el texto en `main.py`, debe cambiarse también en `public/index.html`; de lo contrario se mezclarán personas.
 11. **Latencia de la segunda llamada:** cuando se activa `generar_respuesta_natural()`, cada turno puede duplicar el tiempo de respuesta. Es una decisión de calidad conversacional, no un bug.
 12. **Duplicado sin reinicio de estado:** ver la advertencia de la sección 8; conviene reiniciar `datos` o marcar la cédula como conflicto para evitar reintentos involuntarios.
 13. **Formato de cédula rígido:** solo se aceptan 10 dígitos. Si el registro debe admitir pasaportes u otros documentos, la regla debe parametrizarse.
+14. **Desalineación esquema-backend:** el chat captura `nombre`, `apellido` y `cedula`, pero el nuevo modelo no tiene `apellido` ni `cedula` en `ciudadanos` y `reportes` exige `tipo`, `ubicacion`, `urgencia` y `descripcion`. Antes de migrar hay que definir el mapeo funcional.
 
 ---
 
