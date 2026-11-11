@@ -12,14 +12,15 @@ import httpx
 import psycopg
 from dotenv import load_dotenv
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
-PUBLIC_DIR = BASE_DIR / "public"
+GANESHA_DIR = BASE_DIR / "ganesha"
 
 # La contraseña nunca se escribe en el código; se lee del .env
 DB_CONFIG = {
@@ -210,12 +211,6 @@ def guardar_persona(nombre: str, apellido: str, cedula: str) -> None:
         conn.commit()
 
 
-@app.get("/")
-async def index():
-    """Sirve el frontend."""
-    return FileResponse(PUBLIC_DIR / "index.html")
-
-
 @app.post("/chat")
 async def chat(body: ChatRequest):
     """Extrae los datos con Ollama, los valida y los guarda si están completos."""
@@ -355,3 +350,7 @@ async def chat(body: ChatRequest):
         "guardado": guardado,
         "seconds": seconds,
     }
+
+
+# El frontend ciudadano se sirve en el puerto 8000
+app.mount("/", StaticFiles(directory=GANESHA_DIR, html=True), name="ganesha")

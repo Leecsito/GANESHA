@@ -1,15 +1,17 @@
 # GANESHA — Documentación Técnica
 
-**Tipo:** Aplicación web de chat conversacional (módulo de registro) + esquema PostgreSQL para categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados  
+**Tipo:** Aplicación web con frontend ciudadano, panel administrativo con geoportal en tiempo real y esquema PostgreSQL para categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados  
 **Backend:** FastAPI (Python)  
-**Frontend:** HTML, CSS y JavaScript estático (single page, sin frameworks)  
+**Frontend:** HTML, CSS y JavaScript estático organizado por componentes (sin frameworks; Leaflet para el mapa)  
 **Motor de IA:** Ollama con modelos locales y salida estructurada JSON  
 **Base de datos:** PostgreSQL (`ganesha`): `categorias`, `subcategorias`, `ciudadanos`, `funcionarios`, `reportes` e `historial_estados`  
 **Entorno de ejecución:** Python 3.10+ (Windows / Linux)  
 **Control de versiones:** Git / GitHub (`Leecsito/GANESHA`)
 
 > [!IMPORTANT]
-> **Estado del esquema:** la base `ganesha` fue actualizada y ya no contiene la tabla `personas`. El backend de chat (`main.py`) todavía ejecuta `INSERT INTO personas`, por lo que el guardado quedará pendiente hasta migrar el código al nuevo esquema. Las secciones 3, 4, 5, 7 y 8 describen el código actual; la sección 6 documenta el esquema vigente. El script `generar_datos_prueba.py` ya inserta en el nuevo esquema.
+> **Estado del esquema:** la base `ganesha` fue actualizada y ya no contiene la tabla `personas`. El backend de chat (`main.py`) todavía ejecuta `INSERT INTO personas`, por lo que el guardado quedará pendiente hasta migrar el código al nuevo esquema. Las secciones 3, 4, 5, 7 y 8 describen el frontend ciudadano; la sección 6 documenta el esquema vigente y la sección 12 el panel administrativo (`admisha`) con su geoportal en vivo.
+>
+> **Dos frontends:** `ganesha/` se ejecuta en el puerto 8000 con `main.py`; `admisha/` se ejecuta en el puerto 8001 con `admin.py`. El panel administrativo usa un WebSocket que consulta PostgreSQL cada 3 segundos para mostrar reportes nuevos sin recargar la página.
 
 ---
 
@@ -25,12 +27,12 @@
 | **Configuración** | `python-dotenv` | Carga de variables de entorno desde `.env` |
 | **Motor de IA** | Ollama (`/api/chat`) | Extracción de datos y generación de respuestas conversacionales |
 | **Modelo por defecto** | `qwen2.5:3b` | Modelo local configurable desde el frontend |
-| **Frontend** | HTML5 + CSS3 + JavaScript vanilla | Interfaz de chat, estado de la conversación y feedback visual |
+| **Frontend** | HTML5 + CSS3 + JavaScript vanilla + Leaflet | Chat ciudadano, login administrativo y geoportal con mapa de reportes |
 | **Base de datos relacional** | PostgreSQL | Persistencia de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados |
 | **Control de versiones** | Git / GitHub | Repositorio `Leecsito/GANESHA` |
 
 > [!NOTE]
-> No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. El frontend es un único archivo HTML servido por FastAPI y el acceso a PostgreSQL se realiza con SQL parametrizado directo.
+> No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. Cada frontend está separado en componentes con `index.html`, `style.css` y `script.js`; Leaflet se carga por CDN únicamente para el mapa. El acceso a PostgreSQL se realiza con SQL parametrizado directo.
 
 ---
 
@@ -39,24 +41,37 @@
 ```
 GANESHA/
 │
-├── main.py                  # Backend completo: FastAPI, prompts, validaciones, Ollama y PostgreSQL
-├── generar_datos_prueba.py  # Generador de reportes sintéticos para PostgreSQL
+├── main.py                  # Backend ciudadano/chat (puerto 8000)
+├── admin.py                 # Backend administrativo, login y WebSocket (puerto 8001)
 ├── DOCUMENTACION.md         # Documentación técnica central del proyecto
 ├── requirements.txt         # Dependencias del proyecto Python (sin versiones fijadas)
 ├── .gitignore               # Excluye .env, __pycache__, entornos virtuales y archivos de editores
-├── .env                     # Contraseña de PostgreSQL (IGNORADO en Git, no se sube al repositorio)
+├── .env                     # Contraseña de PostgreSQL (IGNORADO en Git)
 │
-└── public/
-    └── index.html           # Frontend completo: HTML + CSS + JavaScript del chat
+├── ganesha/                 # Frontend ciudadano
+│   ├── index.html
+│   ├── style.css
+│   └── script.js
+│
+└── admisha/                 # Frontend administrativo
+    ├── index.html           # Login
+    ├── style.css
+    ├── script.js
+    └── geoportal/           # Componente del geoportal
+        ├── index.html
+        ├── style.css
+        └── script.js
 ```
 
 ### Convención de archivos
 
 | Archivo | Rol | Se versiona |
 |---------|-----|-------------|
-| `main.py` | Único módulo de backend; concentra toda la lógica | Sí |
-| `generar_datos_prueba.py` | Script auxiliar que genera reportes sintéticos y los inserta en `ciudadanos`/`reportes` | Sí |
-| `public/index.html` | Único archivo de frontend; se sirve en `GET /` | Sí |
+| `main.py` | Backend del chat y servidor del frontend ciudadano | Sí |
+| `admin.py` | Backend del login administrativo, API y WebSocket | Sí |
+| `ganesha/index.html`, `style.css`, `script.js` | Componente del frontend ciudadano | Sí |
+| `admisha/index.html`, `style.css`, `script.js` | Componente de login administrativo | Sí |
+| `admisha/geoportal/` | Componente del geoportal (mapa y reportes en vivo) | Sí |
 | `requirements.txt` | Dependencias de Python | Sí |
 | `.env` | Secreto `DB_PASSWORD` | **No** (ignorado por `.gitignore`) |
 | `__pycache__/` | Caché de bytecode de Python | **No** (ignorado) |
@@ -152,9 +167,9 @@ GANESHA/
 
 | Constante | Valor | Descripción |
 |-----------|-------|-------------|
-| `BASE_DIR` | Directorio de `main.py` | Base para resolver `.env` y `public/` |
+| `BASE_DIR` | Directorio de `main.py` | Base para resolver `.env`, `ganesha/` y `admisha/` |
 | `OLLAMA_URL` | `http://localhost:11434/api/chat` | Endpoint de chat de Ollama |
-| `PUBLIC_DIR` | `BASE_DIR / "public"` | Carpeta del frontend estático |
+| `GANESHA_DIR` | `BASE_DIR / "ganesha"` | Carpeta del frontend ciudadano |
 | `DB_CONFIG` | host `localhost`, puerto `5432`, db `ganesha`, user `postgres`, password desde `.env`, `connect_timeout` 5 s | Configuración de PostgreSQL |
 | `SYSTEM_PROMPT` | Prompt de extracción | Instruye a extraer solo datos explícitos, no inventar, responder en español y no repetir |
 | `NATURAL_PROMPT` | Prompt conversacional | Instruye una respuesta natural, breve y amable para la segunda llamada |
@@ -185,13 +200,14 @@ GANESHA/
 
 | Método | Ruta | Descripción | Respuesta |
 |--------|------|-------------|-----------|
-| `GET` | `/` | Sirve `public/index.html` | HTML |
+| `GET` | `/` | Sirve `ganesha/index.html` | HTML |
+| `GET` | `/style.css`, `/script.js` | Archivos del frontend ciudadano | CSS / JS |
 | `POST` | `/chat` | Extrae, valida y guarda los datos de la persona | JSON |
 | `GET` | `/docs` | Swagger UI automática de FastAPI | HTML |
 | `GET` | `/redoc` | ReDoc automática de FastAPI | HTML |
 
 > [!NOTE]
-> No se monta `public/` como directorio estático: solo se expone `index.html` mediante `FileResponse`. No existen endpoints para listar, editar o eliminar personas.
+> El frontend ciudadano se sirve con `StaticFiles` desde `ganesha/`. El chat sigue esperando la tabla heredada `personas`; el panel administrativo es independiente y ya usa el esquema nuevo.
 
 ---
 
@@ -266,7 +282,7 @@ GANESHA/
 ## 6. Esquema de Datos
 
 > [!WARNING]
-> **Esquema vigente en PostgreSQL** (base `ganesha`). La tabla `personas` fue reemplazada por el modelo de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados. El backend actual todavía referencia `personas`, así que el guardado del chat no funcionará hasta completar la migración.
+> **Esquema vigente en PostgreSQL** (base `ganesha`). La tabla `personas` fue reemplazada por el modelo de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados. El backend del chat todavía referencia `personas`, así que su guardado no funcionará hasta completar la migración; el panel administrativo ya consulta este esquema.
 
 ### 6.1 Relaciones
 
@@ -443,7 +459,9 @@ La migración aplicada carga las categorías y subcategorías de referencia (10 
 
 ---
 
-## 7. Frontend (`public/index.html`)
+## 7. Frontend ciudadano (`ganesha/`)
+
+El chat actual se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/script.js`. Se sirve en el puerto 8000 mediante `main.py`.
 
 ### A. Estado en memoria
 
@@ -476,7 +494,7 @@ La migración aplicada carga las categorías y subcategorías de referencia (10 
 | Accesibilidad | `aria-live="polite"` en mensajes y avisos, `aria-label` en el selector |
 
 > [!NOTE]
-> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial y los datos en curso. La persistencia real está en PostgreSQL; con el esquema vigente (sección 6), el guardado del chat queda pendiente de migración porque `personas` ya no existe.
+> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial y los datos en curso. La persistencia real está en PostgreSQL; con el esquema vigente (sección 6), el guardado del chat queda pendiente de migración porque `personas` ya no existe. El panel administrativo del puerto 8001 no depende de esta tabla.
 
 ---
 
@@ -591,10 +609,10 @@ CREATE TABLE historial_estados (
 ```
 
 > [!NOTE]
-> La base aplicada incluye las 10 categorías y 55 subcategorías de referencia de la sección 6.3. Si se recrea la base desde cero, hay que cargar ese seed; de lo contrario el generador no encontrará subcategorías.
+> La base aplicada incluye las 10 categorías y 55 subcategorías de referencia de la sección 6.3. Si se recrea la base desde cero, hay que cargar ese seed; sin subcategorías no se pueden crear reportes.
 
 > [!WARNING]
-> Este es el esquema vigente. El backend actual todavía ejecuta `INSERT INTO personas`; para que el chat guarde, primero hay que migrar `guardar_persona()` al nuevo modelo (ver sección 6).
+> Este es el esquema vigente. El backend del chat todavía ejecuta `INSERT INTO personas`; para que el chat guarde, primero hay que migrar `guardar_persona()` al nuevo modelo (ver sección 6). El panel administrativo ya consulta este esquema.
 
 Crear el archivo `.env` en la raíz del proyecto:
 
@@ -603,7 +621,7 @@ DB_PASSWORD=tu_contraseña_de_postgres
 ```
 
 > [!IMPORTANT]
-> `.env` está incluido en `.gitignore` y **nunca** debe subirse al repositorio. El código solo lee `DB_PASSWORD`; el resto de parámetros de conexión (`host`, `port`, `dbname`, `user`) está definido en `DB_CONFIG` dentro de `main.py`.
+> `.env` está incluido en `.gitignore` y **nunca** debe subirse al repositorio. El código solo lee `DB_PASSWORD`; el resto de parámetros de conexión (`host`, `port`, `dbname`, `user`) está definido en `DB_CONFIG` dentro de `main.py` y `admin.py`.
 
 ### D. Preparar Ollama
 
@@ -618,23 +636,38 @@ ollama pull qwen2.5:3b
 ollama list
 ```
 
-### E. Ejecutar la aplicación
+### E. Ejecutar las aplicaciones
+
+Cada frontend tiene su propio servidor y puerto:
 
 ```bash
-python -m uvicorn main:app --reload
+# Terminal 1: frontend ciudadano (ganesha)
+python -m uvicorn main:app --reload --port 8000
+
+# Terminal 2: panel administrativo (admisha)
+python -m uvicorn admin:app --reload --port 8001
 ```
 
 Abrir en el navegador:
 
 ```
-http://127.0.0.1:8000
+http://127.0.0.1:8000          # chat ciudadano (ganesha)
+http://127.0.0.1:8001          # login administrativo (admisha)
+http://127.0.0.1:8001/geoportal/  # geoportal (requiere login)
 ```
 
-Documentación interactiva de la API:
+Credenciales de prueba del panel administrativo:
+
+```
+Correo: maria.guaman@prueba.test
+Contraseña: prueba123
+```
+
+Documentación interactiva de las APIs:
 
 ```
 http://127.0.0.1:8000/docs
-http://127.0.0.1:8000/redoc
+http://127.0.0.1:8001/docs
 ```
 
 ### F. Uso del chat
@@ -656,34 +689,6 @@ curl -X POST http://127.0.0.1:8000/chat \
   -d "{\"model\":\"qwen2.5:3b\",\"messages\":[{\"role\":\"user\",\"content\":\"Me llamo Ana Pérez, cédula 1234567890\"}],\"datos\":{}}"
 ```
 
-### H. Generar reportes sintéticos
-
-El script `generar_datos_prueba.py` genera mensajes ciudadanos con Ollama y los inserta directamente en PostgreSQL. No escribe CSV ni usa `requests`: utiliza `httpx`, `psycopg` y el `DB_PASSWORD` del `.env`.
-
-```bash
-# 100 reportes (valor por defecto)
-python generar_datos_prueba.py
-
-# Cantidad personalizada
-python generar_datos_prueba.py 10
-```
-
-Comportamiento:
-
-- Carga las categorías/subcategorías existentes y elige una subcategoría al azar para cada reporte.
-- Crea o reutiliza el ciudadano `"Ciudadano de prueba (generador)"`.
-- Inserta en `reportes`: `ciudadano_id`, `subcategoria_id`, `ubicacion`, `urgencia` y `descripcion`.
-- La categoría y la subcategoría elegidas se usan para construir el prompt; no se almacena un texto de tipo porque la relación es por `subcategoria_id`.
-- Deja `funcionario_id`, `latitud` y `longitud` en `NULL`; `estado` queda en `pendiente` por defecto.
-- No crea funcionarios ni registros en `historial_estados`.
-- Los valores de estilo, extensión y modelo solo se usan para construir el prompt; no se almacenan porque el esquema no tiene esas columnas.
-- Si no hay subcategorías cargadas, termina con un mensaje claro.
-- Si Ollama falla o devuelve una respuesta vacía, omite ese reporte y continúa.
-- Cada inserción es parametrizada y se ejecuta en su propia transacción.
-
-> [!NOTE]
-> Este script ya apunta al esquema vigente de la sección 6, a diferencia del backend del chat, que todavía debe migrarse desde la tabla eliminada `personas`.
-
 ---
 
 ## 10. Configuración y Variables
@@ -691,16 +696,20 @@ Comportamiento:
 | Variable / Constante | Ubicación | Valor por defecto | Descripción |
 |----------------------|-----------|-------------------|-------------|
 | `DB_PASSWORD` | `.env` | — (obligatoria) | Contraseña del usuario `postgres` |
-| `DB_CONFIG["host"]` | `main.py` | `localhost` | Host de PostgreSQL |
-| `DB_CONFIG["port"]` | `main.py` | `5432` | Puerto de PostgreSQL |
-| `DB_CONFIG["dbname"]` | `main.py` | `ganesha` | Nombre de la base de datos |
-| `DB_CONFIG["user"]` | `main.py` | `postgres` | Usuario de PostgreSQL |
-| `DB_CONFIG["connect_timeout"]` | `main.py` | `5` s | Timeout de conexión a la base de datos |
+| `DB_CONFIG["host"]` | `main.py` / `admin.py` | `localhost` | Host de PostgreSQL |
+| `DB_CONFIG["port"]` | `main.py` / `admin.py` | `5432` | Puerto de PostgreSQL |
+| `DB_CONFIG["dbname"]` | `main.py` / `admin.py` | `ganesha` | Nombre de la base de datos |
+| `DB_CONFIG["user"]` | `main.py` / `admin.py` | `postgres` | Usuario de PostgreSQL |
+| `DB_CONFIG["connect_timeout"]` | `main.py` / `admin.py` | `5` s | Timeout de conexión a la base de datos |
 | `OLLAMA_URL` | `main.py` | `http://localhost:11434/api/chat` | Endpoint de Ollama |
 | Timeout de Ollama | `main.py` | `120` s | Timeout de `httpx.AsyncClient` en ambas llamadas |
 | `temperature` | `main.py` | `0` | Determinismo de las respuestas |
 | Modelo por defecto | `main.py` / frontend | `qwen2.5:3b` | Modelo usado si el cliente no envía otro |
-| Modelos del selector | `public/index.html` | `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b` | Deben existir en Ollama para funcionar |
+| Modelos del selector | `ganesha/index.html` | `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b` | Deben existir en Ollama para funcionar |
+| `ADMISHA_DIR` | `admin.py` | `BASE_DIR / "admisha"` | Carpeta estática del panel |
+| Intervalo WebSocket | `admin.py` | `3` s | Consulta de reportes nuevos |
+| Puerto ciudadano | `uvicorn main:app` | `8000` | Chat y frontend `ganesha/` |
+| Puerto administrativo | `uvicorn admin:app` | `8001` | Login y geoportal `admisha/` |
 
 ---
 
@@ -715,11 +724,68 @@ Comportamiento:
 7. **Sin migraciones ni ORM:** el esquema vigente (seis tablas) se creó manualmente. No existe un script de inicialización ni control de versiones del esquema; además, el backend aún apunta a la tabla eliminada `personas`.
 8. **Sin tests automatizados:** las validaciones y el flujo de estados no tienen cobertura. Sería prioritario probar `cedula_valida`, la combinación de datos y los casos de error HTTP.
 9. **Estado duplicado en el cliente:** `history` y `datos` viven solo en memoria; recargar la página pierde todo. Si se requiere continuidad, habría que persistir el estado o la sesión.
-10. **Marcador de protocolo frágil:** el string exacto `"Datos guardados"` se usa tanto para mostrar el éxito como para cortar el contexto en `mensajes_persona_actual()`. Si se cambia el texto en `main.py`, debe cambiarse también en `public/index.html`; de lo contrario se mezclarán personas.
+10. **Marcador de protocolo frágil:** el string exacto `"Datos guardados"` se usa tanto para mostrar el éxito como para cortar el contexto en `mensajes_persona_actual()`. Si se cambia el texto en `main.py`, debe cambiarse también en `ganesha/script.js`; de lo contrario se mezclarán personas.
 11. **Latencia de la segunda llamada:** cuando se activa `generar_respuesta_natural()`, cada turno puede duplicar el tiempo de respuesta. Es una decisión de calidad conversacional, no un bug.
 12. **Duplicado sin reinicio de estado:** ver la advertencia de la sección 8; conviene reiniciar `datos` o marcar la cédula como conflicto para evitar reintentos involuntarios.
 13. **Formato de cédula rígido:** solo se aceptan 10 dígitos. Si el registro debe admitir pasaportes u otros documentos, la regla debe parametrizarse.
 14. **Desalineación esquema-backend:** el chat captura `nombre`, `apellido` y `cedula`, pero el nuevo modelo no tiene `apellido` ni `cedula` en `ciudadanos` y `reportes` exige `subcategoria_id`, `ubicacion`, `urgencia` y `descripcion`. Antes de migrar hay que definir el mapeo funcional.
+15. **Login demo con MD5:** el panel administrativo compara `md5(password)` y guarda la sesión en `localStorage`. Es aceptable para el prototipo, pero no para producción. Migrar a bcrypt/Argon2 y sesión HttpOnly.
+16. **WebSocket por consulta periódica:** el backend del geoportal consulta la base cada 3 segundos. Es simple y detecta inserts directos, pero no escala como LISTEN/NOTIFY ni como eventos push. Es una decisión deliberada del prototipo.
+17. **WebSocket sin autenticación:** `/ws/reportes` no valida sesión; cualquier cliente que conozca la URL puede escuchar los reportes. Es aceptable en local, no en exposición pública.
+18. **Sin creación de reportes desde el admin:** el geoportal solo consulta y muestra. La creación/edición de reportes sigue pendiente para el flujo ciudadano.
+
+---
+
+## 12. Panel administrativo (`admisha`)
+
+### A. Estructura y puertos
+
+| Componente | Archivos | URL |
+|------------|----------|-----|
+| Login administrativo | `admisha/index.html`, `admisha/style.css`, `admisha/script.js` | `http://localhost:8001/` |
+| Geoportal | `admisha/geoportal/index.html`, `style.css`, `script.js` | `http://localhost:8001/geoportal/` |
+| Backend administrativo | `admin.py` | `http://localhost:8001` |
+
+El frontend ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `main.py`; el panel administrativo se ejecuta en el puerto 8001 con `admin.py`.
+
+### B. Login de demostración
+
+- `POST /api/login` recibe `{ correo, password }`.
+- Consulta `funcionarios` y compara `password_hash = md5(password)`.
+- Devuelve `{ ok: true, funcionario: { id, nombre, correo } }`.
+- El navegador guarda el funcionario en `localStorage` (`ganesha_admin`) y redirige a `/geoportal/`.
+- La protección de `/geoportal/` es del lado del cliente. Es una autenticación de demostración; no usar MD5 ni este esquema de sesión en producción.
+- Credenciales de prueba: `maria.guaman@prueba.test` / `prueba123`.
+
+### C. WebSocket de reportes en vivo
+
+- `WS /ws/reportes` envía un mensaje inicial con todos los reportes.
+- Después consulta la tabla `reportes` cada 3 segundos y envía los que tengan un `id` mayor al último visto.
+- Funciona también con inserciones directas en PostgreSQL, sin triggers ni colas.
+- El cliente reconecta automáticamente si se cae la conexión.
+- El mapa y el panel derecho se actualizan sin recargar la página.
+- No hay autenticación en el WebSocket; es un prototipo local.
+
+### D. Geoportal
+
+- Mapa Leaflet/OpenStreetMap por CDN, centrado en Riobamba.
+- Marcadores coloreados por urgencia: alta (rojo), media (ámbar) y baja (verde).
+- Filtros por categoría, subcategoría, urgencia, estado y rango de fechas.
+- Panel “Reportes en vivo” con ciudadano, categoría/subcategoría, urgencia, estado y fecha.
+- Contadores de reportes visibles y nuevos en la sesión.
+- Acceso directo a `/geoportal/` redirige al login si no hay sesión en `localStorage`.
+- Layout de tres columnas: filtros, mapa y reportes; tema claro.
+- El mapa y los tiles requieren conexión a Internet para Leaflet/OpenStreetMap.
+
+### E. Endpoints del admin
+
+| Método | Ruta | Descripción |
+|--------|------|-------------|
+| POST | `/api/login` | Valida funcionario y devuelve sus datos |
+| WebSocket | `/ws/reportes` | Datos iniciales y reportes nuevos |
+| GET | `/` y `/geoportal/` | Archivos estáticos de `admisha/` |
+
+El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `categorias` y `funcionarios`, y comparte la misma base `ganesha` del frontend ciudadano.
 
 ---
 

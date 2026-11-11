@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GANESHA · Ciudadano</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>GANESHA · Ciudadano</h1>
+    <div class="controls">
+      <select id="model" aria-label="Modelo">
+        <option value="qwen2.5:3b">qwen2.5:3b</option>
+        <option value="llama3.2">llama3.2</option>
+        <option value="qwen2.5:1.5b">qwen2.5:1.5b</option>
+      </select>
+      <button id="clear" type="button">Limpiar chat</button>
+    </div>
+  </header>
+
+  <main id="messages" aria-live="polite"></main>
+
+  <div class="info">
+    <div id="datos" class="datos"></div>
+    <div id="aviso" class="aviso" role="status" aria-live="polite"></div>
+  </div>
+
+  <form id="form">
+    <input id="input" type="text" placeholder="Escribe un mensaje..." autocomplete="off">
+    <button id="send" type="submit">Enviar</button>
+  </form>
+
+  <script src="script.js"></script>
+</body>
+</html>
