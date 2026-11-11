@@ -9,7 +9,7 @@
 **Control de versiones:** Git / GitHub (`Leecsito/GANESHA`)
 
 > [!IMPORTANT]
-> **Estado del esquema:** la base `ganesha` fue actualizada y ya no contiene la tabla `personas`. El backend de chat (`main.py`) todavía ejecuta `INSERT INTO personas`, por lo que el guardado quedará pendiente hasta migrar el código al nuevo esquema. Las secciones 3, 4, 5, 7 y 8 describen el código actual; la sección 6 documenta el esquema vigente.
+> **Estado del esquema:** la base `ganesha` fue actualizada y ya no contiene la tabla `personas`. El backend de chat (`main.py`) todavía ejecuta `INSERT INTO personas`, por lo que el guardado quedará pendiente hasta migrar el código al nuevo esquema. Las secciones 3, 4, 5, 7 y 8 describen el código actual; la sección 6 documenta el esquema vigente. El script `generar_datos_prueba.py` ya inserta en el nuevo esquema.
 
 ---
 
@@ -40,6 +40,7 @@
 GANESHA/
 │
 ├── main.py                  # Backend completo: FastAPI, prompts, validaciones, Ollama y PostgreSQL
+├── generar_datos_prueba.py  # Generador de reportes sintéticos para PostgreSQL
 ├── DOCUMENTACION.md         # Documentación técnica central del proyecto
 ├── requirements.txt         # Dependencias del proyecto Python (sin versiones fijadas)
 ├── .gitignore               # Excluye .env, __pycache__, entornos virtuales y archivos de editores
@@ -54,6 +55,7 @@ GANESHA/
 | Archivo | Rol | Se versiona |
 |---------|-----|-------------|
 | `main.py` | Único módulo de backend; concentra toda la lógica | Sí |
+| `generar_datos_prueba.py` | Script auxiliar que genera reportes sintéticos y los inserta en `ciudadanos`/`reportes` | Sí |
 | `public/index.html` | Único archivo de frontend; se sirve en `GET /` | Sí |
 | `requirements.txt` | Dependencias de Python | Sí |
 | `.env` | Secreto `DB_PASSWORD` | **No** (ignorado por `.gitignore`) |
@@ -582,6 +584,31 @@ curl -X POST http://127.0.0.1:8000/chat \
   -H "Content-Type: application/json" \
   -d "{\"model\":\"qwen2.5:3b\",\"messages\":[{\"role\":\"user\",\"content\":\"Me llamo Ana Pérez, cédula 1234567890\"}],\"datos\":{}}"
 ```
+
+### H. Generar reportes sintéticos
+
+El script `generar_datos_prueba.py` genera mensajes ciudadanos con Ollama y los inserta directamente en PostgreSQL. No escribe CSV ni usa `requests`: utiliza `httpx`, `psycopg` y el `DB_PASSWORD` del `.env`.
+
+```bash
+# 100 reportes (valor por defecto)
+python generar_datos_prueba.py
+
+# Cantidad personalizada
+python generar_datos_prueba.py 10
+```
+
+Comportamiento:
+
+- Crea o reutiliza el ciudadano `"Ciudadano de prueba (generador)"`.
+- Inserta en `reportes`: `ciudadano_id`, `tipo`, `ubicacion`, `urgencia` y `descripcion`.
+- Deja `funcionario_id`, `latitud` y `longitud` en `NULL`; `estado` queda en `pendiente` por defecto.
+- No crea funcionarios ni registros en `historial_estados`.
+- Los valores de estilo, extensión y modelo solo se usan para construir el prompt; no se almacenan porque el esquema no tiene esas columnas.
+- Si Ollama falla o devuelve una respuesta vacía, omite ese reporte y continúa.
+- Cada inserción es parametrizada y se ejecuta en su propia transacción.
+
+> [!NOTE]
+> Este script ya apunta al esquema vigente de la sección 6, a diferencia del backend del chat, que todavía debe migrarse desde la tabla eliminada `personas`.
 
 ---
 
