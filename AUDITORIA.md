@@ -275,6 +275,8 @@ La combinación `(categoria_id, nombre)` es única. El mismo nombre puede repeti
 | `SALUDO` | **Actualizado** | Invita a describir el problema, el lugar y el contacto |
 | Objeto `datos` | **Migrado** | 11 campos con `datosVacios()`; se reinicia tras guardar |
 | Panel `datos` | **Actualizado** | Muestra nombre/contacto, categoría/subcategoría, urgencia calculada/ubicación, descripción y GPS si existe |
+| Tarjeta de ubicación | **Agregada** | Se inserta debajo del mensaje solo cuando `requiere_ubicacion = true`; no está fija al final del chat |
+| Buscador de direcciones | **Agregado** | Consulta Nominatim limitada a Riobamba y muestra hasta 5 resultados |
 | Mapa Leaflet | **Agregado** | El usuario toca el punto exacto y se coloca un marcador; no lo determina el programa |
 | Botón 📍 / Confirmar | **Agregados** | GPS para la ubicación actual y confirmación del punto seleccionado |
 | Aviso `✓ Datos guardados` | **Actualizado** | Ahora muestra `✓ Reporte #N registrado` |
@@ -437,6 +439,8 @@ CREATE INDEX idx_historial_funcionario   ON historial_estados (funcionario_id);
 - [x] Actualizar `pedir_dato()` y `campos_faltantes()` para insistir en la dirección y el riesgo.
 - [x] Calcular la urgencia con `urgencia_base` + `riesgo` (sin preguntarle al usuario el nivel).
 - [x] Agregar mapa Leaflet en el chat y botón GPS; el punto lo elige el usuario.
+- [x] Mostrar la tarjeta de ubicación solo cuando `requiere_ubicacion = true`, debajo del mensaje del asistente.
+- [x] Agregar buscador de direcciones Nominatim limitado a Riobamba.
 - [x] Validar el punto con `en_riobamba()` y usar `reverse_geocodificar()` solo para la etiqueta textual.
 - [x] Actualizar `POST /chat` y sus errores.
 - [x] Probar la conversación completa con Ollama y PostgreSQL (reportes #19 y #20 verificados; #20 eliminado).
@@ -489,7 +493,7 @@ El reemplazo total de la base de datos fue la decisión correcta:
 - El tipo de reporte se normalizó en `categorias` y `subcategorias`.
 - La base vigente tiene seis tablas relacionadas y un seed de catálogos.
 
-**Estado actual:** esquema aplicado y backend migrado. El chat ciudadano carga el catálogo, clasifica el problema, calcula la urgencia con `urgencia_base` + `riesgo`, exige que el usuario marque el punto exacto en el mapa o use GPS, crea o reutiliza el ciudadano y registra el reporte con `estado = 'pendiente'`. La conversación de prueba con `qwen2.5:3b` y PostgreSQL finalizó correctamente: pidió nombre, dirección y riesgo; sin el punto del mapa no guardó; con el punto confirmado guardó el reporte #20 con urgencia media, y se eliminó después. El reporte #19 se conservó con coordenadas para que aparezca en el geoportal. Las siguientes acciones son de seguridad y gestión: autenticación real, protección del WebSocket, índices y endpoints para que el panel administrativo cambie estados y escriba en `historial_estados`.
+**Estado actual:** esquema aplicado y backend migrado. El chat ciudadano carga el catálogo, clasifica el problema, calcula la urgencia con `urgencia_base` + `riesgo`, y exige que el usuario marque el punto exacto con el buscador, el mapa o el GPS; la tarjeta de ubicación aparece solo cuando falta el punto. Luego crea o reutiliza el ciudadano y registra el reporte con `estado = 'pendiente'`. La conversación de prueba con `qwen2.5:3b` y PostgreSQL finalizó correctamente: pidió nombre, dirección y riesgo; sin el punto del mapa no guardó; con el punto confirmado guardó el reporte #20 con urgencia media, y se eliminó después. El reporte #19 se conservó con coordenadas para que aparezca en el geoportal. Las siguientes acciones son de seguridad y gestión: autenticación real, protección del WebSocket, índices y endpoints para que el panel administrativo cambie estados y escriba en `historial_estados`.
 
 ---
 

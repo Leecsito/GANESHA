@@ -501,6 +501,15 @@ CLAVES_FALTANTES = {
 }
 
 
+def respuesta_pide_ubicacion(respuesta: str) -> bool:
+    """Detecta si la respuesta pide dirección, mapa o GPS."""
+    normalizada = normalizar_texto(respuesta or "")
+    return any(
+        clave in normalizada
+        for clave in ("ubicacion", "direccion", "lugar", "mapa", "gps", "donde", "punto")
+    )
+
+
 def faltantes_sin_mencionar(respuesta: str, faltantes: list[str]) -> list[str]:
     """Evita repetir en el texto los campos que la IA ya preguntó."""
     normalizada = normalizar_texto(respuesta)
@@ -872,12 +881,22 @@ async def chat(body: ChatRequest):
             guardado = True
             datos = datos_vacios()
 
+    requiere_ubicacion = (
+        not guardado
+        and not en_riobamba(datos["latitud"], datos["longitud"])
+        and (
+            bool(datos["ubicacion"])
+            or respuesta_pide_ubicacion(respuesta)
+        )
+    )
+
     seconds = round(time.perf_counter() - start, 2)
     return {
         "respuesta": respuesta,
         "datos": datos,
         "guardado": guardado,
         "reporte_id": reporte_id,
+        "requiere_ubicacion": requiere_ubicacion,
         "seconds": seconds,
     }
 

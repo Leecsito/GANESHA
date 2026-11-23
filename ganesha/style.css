@@ -163,34 +163,90 @@
       white-space: pre-line;
     }
 
-    .mapa-panel {
-      width: 100%;
-      max-width: 860px;
-      margin: 0 auto;
-      padding: 0 20px 8px;
+    .mapa-card {
+      align-self: stretch;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--panel);
     }
 
-    .mapa-header {
+    .mapa-card-top {
       display: flex;
       align-items: baseline;
       justify-content: space-between;
       flex-wrap: wrap;
       gap: 8px;
-      margin-bottom: 6px;
       font-size: 12px;
       color: var(--muted);
     }
 
-    .mapa-header strong {
+    .mapa-card-top strong {
       color: var(--text);
       font-size: 13px;
     }
 
-    #mapa {
-      width: 100%;
-      height: 220px;
+    .mapa-busqueda {
+      display: flex;
+      gap: 8px;
+    }
+
+    .mapa-busqueda input {
+      flex: 1;
+      min-width: 0;
+      padding: 9px 11px;
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-radius: 9px;
+      background: var(--bg);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      outline: none;
+    }
+
+    .mapa-busqueda input:focus { border-color: var(--accent); }
+
+    .mapa-busqueda button {
+      padding: 9px 12px;
+      font-size: 13px;
+    }
+
+    .mapa-resultados {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 130px;
+      overflow-y: auto;
+    }
+
+    .mapa-resultado {
+      padding: 7px 9px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 12px;
+      line-height: 1.35;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .mapa-resultado:hover { border-color: var(--accent); }
+
+    .mapa-msg {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .mapa-lienzo {
+      width: 100%;
+      height: 260px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
       overflow: hidden;
       background: var(--panel);
     }
@@ -199,7 +255,6 @@
       display: flex;
       gap: 8px;
       flex-wrap: wrap;
-      margin-top: 8px;
     }
 
     .mapa-acciones button {
@@ -207,14 +262,14 @@
       font-size: 13px;
     }
 
-    #confirmar-ubicacion {
+    .mapa-confirmar {
       border-color: #1f7a4d;
       background: #1f7a4d;
       color: #fff;
       font-weight: 600;
     }
 
-    #confirmar-ubicacion:disabled {
+    .mapa-confirmar:disabled {
       opacity: .5;
       cursor: not-allowed;
     }
@@ -263,8 +318,9 @@
       header { padding: 12px 14px; }
       main { padding: 8px 14px 16px; }
       .info { padding: 0 14px; }
-      .mapa-panel { padding: 0 14px 6px; }
-      #mapa { height: 180px; }
+      .mapa-card { padding: 10px; }
+      .mapa-busqueda { flex-direction: column; }
+      .mapa-lienzo { height: 200px; }
       form { padding: 10px 14px 14px; }
       .msg { max-width: 88%; }
     }

@@ -13,14 +13,16 @@
     const sendBtn = document.getElementById("send");
     const modelEl = document.getElementById("model");
     const clearBtn = document.getElementById("clear");
-    const geoBtn = document.getElementById("geo");
-    const mapaEl = document.getElementById("mapa");
-    const mapaEstado = document.getElementById("mapa-estado");
-    const confirmarBtn = document.getElementById("confirmar-ubicacion");
 
     const RIOBAMBA = [-1.663, -78.654];
     let mapa = null;
     let marcador = null;
+    let mapaCard = null;
+    let mapaEstado = null;
+    let confirmarBtn = null;
+    let geoBtn = null;
+    let mapaInput = null;
+    let mapaResultados = null;
 
     const SALUDO = "Hola. Soy GANESHA. Cuéntame qué problema quieres reportar: qué está pasando, dónde ocurre y qué tan urgente es. También dime tu nombre y, si quieres, un teléfono o correo de contacto.";
 
@@ -40,13 +42,58 @@
       };
     }
 
-    function iniciarMapa() {
-      if (!window.L) {
-        mapaEstado.textContent = "No se pudo cargar el mapa; usa el GPS";
+    function mostrarMapa() {
+      if (mapaCard) {
+        mapaCard.scrollIntoView({ behavior: "smooth", block: "center" });
         return;
       }
 
-      mapa = L.map("mapa", {
+      mapaCard = document.createElement("section");
+      mapaCard.className = "mapa-card";
+      mapaCard.setAttribute("aria-label", "Seleccionar ubicación exacta");
+      mapaCard.innerHTML = `
+        <div class="mapa-card-top">
+          <strong>Ubica el problema en el mapa</strong>
+          <span class="mapa-estado">Busca una dirección o toca el mapa</span>
+        </div>
+        <form class="mapa-busqueda">
+          <input type="text" placeholder="Buscar dirección, calle o lugar..." autocomplete="off">
+          <button type="submit">Buscar</button>
+        </form>
+        <div class="mapa-resultados"></div>
+        <div class="mapa-lienzo"></div>
+        <div class="mapa-acciones">
+          <button type="button" class="mapa-gps">📍 Usar mi ubicación</button>
+          <button type="button" class="mapa-confirmar" disabled>✓ Confirmar ubicación</button>
+        </div>
+      `;
+      messagesEl.appendChild(mapaCard);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+
+      mapaEstado = mapaCard.querySelector(".mapa-estado");
+      confirmarBtn = mapaCard.querySelector(".mapa-confirmar");
+      geoBtn = mapaCard.querySelector(".mapa-gps");
+      mapaInput = mapaCard.querySelector(".mapa-busqueda input");
+      mapaResultados = mapaCard.querySelector(".mapa-resultados");
+
+      mapaCard
+        .querySelector(".mapa-busqueda")
+        .addEventListener("submit", buscarDireccion);
+      geoBtn.addEventListener("click", usarUbicacion);
+      confirmarBtn.addEventListener("click", confirmarUbicacion);
+
+      iniciarMapa(mapaCard.querySelector(".mapa-lienzo"));
+    }
+
+    function iniciarMapa(contenedor) {
+      if (!window.L) {
+        if (mapaEstado) {
+          mapaEstado.textContent = "No se pudo cargar el mapa; usa el GPS";
+        }
+        return;
+      }
+
+      mapa = L.map(contenedor, {
         scrollWheelZoom: true,
         minZoom: 12,
         maxBounds: [[-1.80, -78.80], [-1.55, -78.53]]
@@ -89,24 +136,96 @@
         mapa.setView([latitud, longitud], 16);
       }
 
-      mapaEstado.textContent = `Punto: ${latitud}, ${longitud}`;
-      confirmarBtn.disabled = false;
+      if (mapaEstado) {
+        mapaEstado.textContent = `Punto: ${latitud}, ${longitud}`;
+      }
+      if (confirmarBtn) {
+        confirmarBtn.disabled = false;
+      }
       actualizarDatos();
       mostrarAviso(origen === "gps" ? "Ubicación GPS lista" : "Punto marcado en el mapa");
     }
 
     function limpiarMapa() {
-      if (marcador && mapa) {
-        mapa.removeLayer(marcador);
-        marcador = null;
-      }
       if (mapa) {
-        mapa.setView(RIOBAMBA, 14);
-        mapaEstado.textContent = "Toca el mapa o usa tu ubicación GPS";
-      } else {
-        mapaEstado.textContent = "Mapa no disponible; usa el GPS";
+        mapa.remove();
+        mapa = null;
       }
-      confirmarBtn.disabled = true;
+      if (mapaCard) {
+        mapaCard.remove();
+        mapaCard = null;
+      }
+      marcador = null;
+      mapaEstado = null;
+      confirmarBtn = null;
+      geoBtn = null;
+      mapaInput = null;
+      mapaResultados = null;
+    }
+
+    async function buscarDireccion(event) {
+      event.preventDefault();
+      if (!mapaInput || !mapaResultados || !mapaCard) return;
+
+      const texto = mapaInput.value.trim();
+      if (!texto) return;
+
+      const boton = mapaCard.querySelector(".mapa-busqueda button");
+      boton.disabled = true;
+      mapaResultados.innerHTML = '<p class="mapa-msg">Buscando...</p>';
+
+      try {
+        const params = new URLSearchParams({
+          q: `${texto}, Riobamba, Ecuador`,
+          format: "jsonv2",
+          limit: "5",
+          countrycodes: "ec",
+          viewbox: "-78.75,-1.60,-78.58,-1.75",
+          bounded: "1",
+          addressdetails: "1"
+        });
+        const respuesta = await fetch(
+          `https://nominatim.openstreetmap.org/search?${params}`,
+          { headers: { Accept: "application/json" } }
+        );
+        if (!respuesta.ok) throw new Error("Error de búsqueda");
+        mostrarResultados(await respuesta.json());
+      } catch {
+        if (mapaResultados) {
+          mapaResultados.innerHTML =
+            '<p class="mapa-msg">No se pudo buscar. Toca el mapa o usa el GPS.</p>';
+        }
+      } finally {
+        boton.disabled = false;
+      }
+    }
+
+    function mostrarResultados(resultados) {
+      if (!mapaResultados) return;
+      mapaResultados.innerHTML = "";
+
+      if (!Array.isArray(resultados) || !resultados.length) {
+        mapaResultados.innerHTML =
+          '<p class="mapa-msg">No se encontró la dirección. Toca el mapa o usa el GPS.</p>';
+        return;
+      }
+
+      resultados.forEach((resultado) => {
+        const boton = document.createElement("button");
+        boton.type = "button";
+        boton.className = "mapa-resultado";
+        boton.textContent = resultado.display_name;
+        boton.addEventListener("click", () => {
+          const lat = Number(resultado.lat);
+          const lon = Number(resultado.lon);
+          if (Number.isFinite(lat) && Number.isFinite(lon)) {
+            setUbicacion(lat, lon, "busqueda");
+            if (mapa) mapa.setView([lat, lon], 17);
+            mapaResultados.innerHTML = "";
+          }
+        });
+        mapaResultados.appendChild(boton);
+      });
     }
 
     // Añade una burbuja al final del área de mensajes
@@ -153,8 +272,8 @@
       sendBtn.disabled = value;
       clearBtn.disabled = value;
       modelEl.disabled = value;
-      geoBtn.disabled = value;
-      confirmarBtn.disabled = value || datos.latitud == null;
+      if (geoBtn) geoBtn.disabled = value;
+      if (confirmarBtn) confirmarBtn.disabled = value || datos.latitud == null;
     }
 
     function actualizarDatos() {
@@ -191,14 +310,14 @@
         return;
       }
 
-      geoBtn.disabled = true;
+      if (geoBtn) geoBtn.disabled = true;
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          geoBtn.disabled = false;
+          if (geoBtn) geoBtn.disabled = false;
           setUbicacion(pos.coords.latitude, pos.coords.longitude, "gps");
         },
         () => {
-          geoBtn.disabled = false;
+          if (geoBtn) geoBtn.disabled = false;
           mostrarAviso("No se pudo obtener la ubicación");
         },
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
@@ -254,6 +373,10 @@
         thinkingRow.remove();
         addBubble("assistant", data.respuesta, { model, seconds: data.seconds });
 
+        if (data.requiere_ubicacion) {
+          mostrarMapa();
+        }
+
         if (data.guardado) {
           mostrarAviso(data.reporte_id ? `Reporte #${data.reporte_id} registrado` : "Reporte registrado");
         }
@@ -287,14 +410,10 @@
       enviarTexto("Ubicación confirmada en el mapa.");
     }
 
-    geoBtn.addEventListener("click", usarUbicacion);
-    confirmarBtn.addEventListener("click", confirmarUbicacion);
-
     clearBtn.addEventListener("click", () => {
       iniciarChat();
       input.focus();
     });
 
-    iniciarMapa();
     iniciarChat();
     input.focus();

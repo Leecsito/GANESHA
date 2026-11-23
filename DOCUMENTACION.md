@@ -128,7 +128,7 @@ GANESHA/
 7. **Combinación de datos:** los valores nuevos solo sustituyen a los previos si son válidos; un `null` del modelo nunca borra un dato ya recogido.
 8. **Respuesta conversacional opcional:** si el modelo repite el mensaje del usuario o su propia respuesta anterior, o si el usuario acaba de aportar datos y aún faltan campos, se realiza una segunda llamada a Ollama con `NATURAL_PROMPT` (sin `format`). Si esa respuesta también es repetitiva, se usa la frase determinista de `pedir_dato()`.
 9. **Ubicación y guardado:** el usuario marca el punto exacto en el mapa del chat o usa el botón de GPS. `en_riobamba()` valida que esté dentro de Riobamba; si faltan coordenadas, no se guarda y se pide marcarlas. Si están, `guardar_reporte()` busca o crea el ciudadano por correo/teléfono y crea el reporte en una sola transacción. El reporte nace con `estado = 'pendiente'` y `funcionario_id = NULL`.
-10. **Respuesta:** se devuelve `respuesta`, el estado actualizado `datos`, la bandera `guardado`, el `reporte_id` y el tiempo total `seconds`.
+10. **Respuesta:** se devuelve `respuesta`, el estado actualizado `datos`, la bandera `guardado`, el `reporte_id`, la bandera `requiere_ubicacion` y el tiempo total `seconds`.
 
 ### C. Máquina de Estados Lógica
 
@@ -305,6 +305,7 @@ Los campos de `datos` son:
   },
   "guardado": true,
   "reporte_id": 19,
+  "requiere_ubicacion": false,
   "seconds": 18.01
 }
 ```
@@ -315,6 +316,7 @@ Los campos de `datos` son:
 | `datos` | OBJECT | Estado actualizado del reporte; tras guardar vuelve a `null` |
 | `guardado` | BOOLEAN | `true` solo si se insertó una fila en `reportes` |
 | `reporte_id` | INTEGER \| NULL | `id` del reporte creado; `null` si aún no se guardó |
+| `requiere_ubicacion` | BOOLEAN | `true` si falta el punto y la respuesta pide dirección/mapa/GPS o ya hay una dirección textual; el frontend muestra la tarjeta debajo del mensaje |
 | `seconds` | REAL | Tiempo total del endpoint en segundos (incluye IA y base de datos) |
 
 ### C. Errores
@@ -538,6 +540,9 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 | `datos` | OBJECT | Datos acumulados del reporte en curso (11 campos) |
 | `busy` | BOOLEAN | Bloquea envío, limpieza y cambio de modelo mientras hay una petición en vuelo |
 | `avisoTimer` | TIMER | Controla la desaparición del aviso de éxito a los 3 segundos |
+| `mapaCard` | ELEMENT \| NULL | Tarjeta de ubicación creada dinámicamente cuando `requiere_ubicacion = true` |
+| `mapa` | OBJECT \| NULL | Instancia de Leaflet de la tarjeta de ubicación |
+| `marcador` | OBJECT \| NULL | Marcador del punto elegido por el usuario |
 
 `datosVacios()` devuelve el estado inicial:
 
@@ -555,13 +560,15 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 1. **Saludo inicial:** `SALUDO = "Hola. Soy GANESHA. Cuéntame qué problema quieres reportar..."` se pinta como primera burbuja y primer mensaje del historial.
 2. **Envío:** al enviar, se añade el mensaje del usuario a `history`, se pinta su burbuja y aparece una burbuja temporal `"Pensando..."`.
 3. **Petición:** `fetch("/chat")` envía `{ model, messages, datos }`.
-4. **Éxito:** actualiza `datos` con la respuesta, reemplaza la burbuja temporal por la respuesta real y muestra debajo `modelo · N s`. Si `guardado` es `true`, aparece el aviso `✓ Reporte #N registrado` durante 3 segundos.
+4. **Éxito:** actualiza `datos` con la respuesta, reemplaza la burbuja temporal por la respuesta real y muestra debajo `modelo · N s`. Si `requiere_ubicacion` es `true`, inserta la tarjeta de ubicación debajo del mensaje. Si `guardado` es `true`, aparece el aviso `✓ Reporte #N registrado` durante 3 segundos y se retira la tarjeta.
 5. **Error:** elimina la burbuja temporal y la del usuario, revierte `history`, devuelve el texto al input y pinta una burbuja roja con el mensaje de error. Un `TypeError` se traduce como `"No se pudo conectar con el servidor"`.
 6. **Limpiar chat:** reinicia `history`, `datos`, el área de mensajes y el aviso; vuelve a pintar el saludo inicial.
 7. **Panel de estado:** muestra nombre y contacto, categoría/subcategoría, urgencia/ubicación y descripción con los valores acumulados en tiempo real. Si hay coordenadas GPS, añade una línea con latitud/longitud.
-8. **Mapa:** el panel muestra un mapa Leaflet centrado en Riobamba. El usuario toca el punto exacto y se coloca un marcador; `datos.latitud` y `datos.longitud` se actualizan.
-9. **Botón 📍:** usa `navigator.geolocation` para colocar el marcador en la ubicación actual. Si el usuario no escribió una dirección, el backend puede obtener una etiqueta textual con geocodificación inversa.
-10. **Confirmar ubicación:** envía el mensaje `"Ubicación confirmada en el mapa."`; el backend valida el punto y guarda el reporte si el resto de datos está completo.
+8. **Tarjeta de ubicación dinámica:** si la respuesta trae `requiere_ubicacion = true`, se inserta una tarjeta debajo del mensaje del asistente, no al final fijo del chat. La tarjeta contiene buscador, mapa, GPS y el botón de confirmación.
+9. **Buscador:** consulta Nominatim con `q=<texto>, Riobamba, Ecuador`, `viewbox` de Riobamba y hasta 5 resultados. Al elegir uno, se coloca el marcador y el mapa se centra en ese punto.
+10. **Mapa:** el usuario también puede tocar cualquier punto para colocar el marcador; `datos.latitud` y `datos.longitud` se actualizan.
+11. **Botón 📍:** usa `navigator.geolocation` para colocar el marcador en la ubicación actual. Si el usuario no escribió una dirección, el backend puede obtener una etiqueta textual con geocodificación inversa.
+12. **Confirmar ubicación:** envía el mensaje `"Ubicación confirmada en el mapa."`; el backend valida el punto y guarda el reporte si el resto de datos está completo. La tarjeta permanece disponible hasta que el reporte se guarda o se limpia el chat.
 
 ### C. Detalles de interfaz
 
@@ -569,6 +576,8 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 |----------|----------------|
 | Selector de modelo | Opciones `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b`; se deshabilita durante la petición |
 | Botón `Enviar` | Se deshabilita mientras `busy` es `true` |
+| Buscador de direcciones | Consulta Nominatim limitado a Riobamba y muestra hasta 5 resultados |
+| Resultados de búsqueda | Al hacer clic en uno, coloca el marcador y centra el mapa en ese punto |
 | Mapa Leaflet | El usuario toca el punto exacto del problema; se coloca un marcador azul |
 | Botón 📍 | Solicita la ubicación GPS del navegador y coloca el marcador |
 | Botón `✓ Confirmar ubicación` | Envía el punto seleccionado al chat para completar el reporte |
@@ -810,7 +819,7 @@ http://127.0.0.1:8001/docs
 1. Elegir el modelo en el selector superior (debe existir en `ollama list`).
 2. Describir el problema: qué pasa, dónde ocurre y el nombre de contacto. El chat preguntará si hay riesgo inmediato para personas, vehículos o viviendas; **no** te pedirá elegir un nivel de urgencia. Ejemplo: `Hay un bache grande en la Av. Daniel León Borja frente al Terminal. Es peligroso para los carros. Me llamo Ana Pérez y mi teléfono es 0991234567.`
 3. El panel inferior muestra los datos que se van capturando: nombre/contacto, categoría/subcategoría, urgencia calculada/ubicación, descripción y, si se usó, la ubicación GPS.
-4. Marca el punto exacto: toca el mapa en el lugar del problema o pulsa **📍 Usar mi ubicación** si estás en el sitio. Luego pulsa **✓ Confirmar ubicación**.
+4. Cuando el chat pida la ubicación, aparecerá una tarjeta debajo del mensaje. Busca la dirección en el buscador, toca el mapa en el lugar del problema o pulsa **📍 Usar mi ubicación** si estás en el sitio. Luego pulsa **✓ Confirmar ubicación**.
 5. Cuando los datos obligatorios estén completos y el punto esté marcado dentro de Riobamba, el backend crea el ciudadano (si hace falta) y el reporte. Aparecerá `✓ Reporte #N registrado` y el formulario quedará listo para un nuevo reporte. Si falta el punto, el chat pedirá que lo marques y no guardará todavía.
 6. Usar `Limpiar chat` para reiniciar manualmente la conversación, el estado y el mapa.
 
@@ -839,6 +848,8 @@ curl -X POST http://127.0.0.1:8000/chat \
 | `DB_CONFIG["connect_timeout"]` | `main.py` / `admin.py` | `5` s | Timeout de conexión a la base de datos |
 | `OLLAMA_URL` | `main.py` | `http://127.0.0.1:11434/api/chat` | Endpoint de Ollama (IPv4) |
 | `NOMINATIM_REVERSE_URL` | `main.py` | `https://nominatim.openstreetmap.org/reverse` | Etiqueta textual para un punto GPS (opcional) |
+| Buscador de direcciones | `ganesha/script.js` | `https://nominatim.openstreetmap.org/search` | Búsqueda de direcciones desde la tarjeta del mapa |
+| `viewbox` del buscador | `ganesha/script.js` | `-78.75,-1.60,-78.58,-1.75` | Limita los resultados al área de Riobamba |
 | `RIOBAMBA_LAT_MIN/MAX` | `main.py` | `-1.75` / `-1.60` | Límite de latitud para validar el punto |
 | `RIOBAMBA_LON_MIN/MAX` | `main.py` | `-78.75` / `-78.58` | Límite de longitud para validar el punto |
 | Timeout de Ollama | `main.py` | `120` s | Timeout de `httpx.AsyncClient` en ambas llamadas |
@@ -873,7 +884,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 16. **WebSocket por consulta periódica:** el backend del geoportal consulta la base cada 3 segundos. Es simple y detecta inserts directos, pero no escala como LISTEN/NOTIFY ni como eventos push. Es una decisión deliberada del prototipo.
 17. **WebSocket sin autenticación:** `/ws/reportes` no valida sesión; cualquier cliente que conozca la URL puede escuchar los reportes. Es aceptable en local, no en exposición pública.
 18. **Sin gestión de reportes desde el admin:** el geoportal solo consulta y muestra. No hay endpoints para crear, editar, asignar funcionario o cambiar el estado de un reporte, ni una UI para `historial_estados`.
-19. **Dependencia del mapa Leaflet/OpenStreetMap:** el chat y el geoportal cargan Leaflet y los tiles desde CDN. Sin internet no se puede marcar visualmente el punto; el botón de GPS sigue funcionando, pero el usuario no verá el mapa.
+19. **Dependencia del mapa Leaflet/OpenStreetMap:** el chat y el geoportal cargan Leaflet y los tiles desde CDN. Sin internet no se puede marcar visualmente el punto; el botón de GPS sigue funcionando, pero el usuario no verá el mapa. El buscador consulta Nominatim directamente desde el navegador (CORS abierto y máximo 1 petición/segundo); si falla, el usuario puede tocar el mapa o usar GPS.
 20. **Geocodificación inversa opcional:** si el usuario marca el mapa pero no escribe una dirección, el backend intenta obtener una etiqueta textual con Nominatim. Si falla, usa `Ubicación GPS (lat, lon)`. El punto del mapa sigue siendo el que eligió el usuario.
 21. **`urgencia_base` es una decisión de negocio:** los 15/24/16 valores asignados son una propuesta inicial. Deben revisarse con el municipio y ajustarse en `subcategorias.urgencia_base` sin tocar el código.
 
