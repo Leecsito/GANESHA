@@ -9,7 +9,7 @@
 **Control de versiones:** Git / GitHub (`Leecsito/GANESHA`)
 
 > [!IMPORTANT]
-> **Estado del esquema:** la base `ganesha` fue actualizada y ya no contiene la tabla `personas`. El backend de chat (`main.py`) todavía ejecuta `INSERT INTO personas`, por lo que el guardado quedará pendiente hasta migrar el código al nuevo esquema. Las secciones 3, 4, 5, 7 y 8 describen el frontend ciudadano; la sección 6 documenta el esquema vigente y la sección 12 el panel administrativo (`admisha`) con su geoportal en vivo.
+> **Estado del esquema:** la base `ganesha` fue actualizada y ya no contiene la tabla `personas`. El backend de chat (`main.py`) todavía ejecuta `INSERT INTO personas`, por lo que el guardado quedará pendiente hasta migrar el código al nuevo esquema. Las secciones 3, 4, 5, 7 y 8 describen el frontend ciudadano; la sección 6 documenta el esquema vigente y la sección 12 el panel administrativo (`admisha`) con su geoportal en vivo. El plan de migración y los riesgos están en [AUDITORIA.md](AUDITORIA.md).
 >
 > **Dos frontends:** `ganesha/` se ejecuta en el puerto 8000 con `main.py`; `admisha/` se ejecuta en el puerto 8001 con `admin.py`. El panel administrativo usa un WebSocket que consulta PostgreSQL cada 3 segundos para mostrar reportes nuevos sin recargar la página.
 
@@ -26,7 +26,7 @@
 | **Base de datos** | `psycopg[binary]` (psycopg 3) | Conexión e inserción parametrizada en PostgreSQL |
 | **Configuración** | `python-dotenv` | Carga de variables de entorno desde `.env` |
 | **Motor de IA** | Ollama (`/api/chat`) | Extracción de datos y generación de respuestas conversacionales |
-| **Modelo por defecto** | `qwen2.5:3b` | Modelo local configurable desde el frontend |
+| **Modelo obligatorio** | `qwen2.5:3b` | Único modelo necesario para el funcionamiento mínimo; el selector admite otros opcionales |
 | **Frontend** | HTML5 + CSS3 + JavaScript vanilla + Leaflet | Chat ciudadano, login administrativo y geoportal con mapa de reportes |
 | **Base de datos relacional** | PostgreSQL | Persistencia de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados |
 | **Control de versiones** | Git / GitHub | Repositorio `Leecsito/GANESHA` |
@@ -527,8 +527,8 @@ El chat actual se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesh
 |-----------|----------------|
 | Python | 3.10 o superior (el código usa `str \| None` y `list[...]`) |
 | PostgreSQL | 13 o superior, con una base de datos llamada `ganesha` |
-| Ollama | Instalado y en ejecución en `http://localhost:11434` |
-| Modelo | `qwen2.5:3b` descargado (o el modelo que se elija en el frontend) |
+| Ollama | 0.5 o superior, instalado y en ejecución en `http://localhost:11434` |
+| Modelo | `qwen2.5:3b` descargado (**obligatorio**); los demás modelos del selector son opcionales |
 
 ### B. Preparación del entorno
 
@@ -625,16 +625,58 @@ DB_PASSWORD=tu_contraseña_de_postgres
 
 ### D. Preparar Ollama
 
+**Para la IA local solo se necesita Ollama y un modelo.** No se requiere OpenAI, claves de API, PyTorch, Transformers ni ningún otro runtime de IA.
+
+#### Modelo obligatorio
+
+| Modelo | ¿Obligatorio? | Tamaño aprox. | Uso |
+|--------|---------------|---------------|-----|
+| `qwen2.5:3b` | **Sí** | ~1.9 GB | Modelo por defecto del backend y primera opción del selector |
+
 ```bash
+# Verificar que Ollama está instalado
+ollama --version
+
 # Iniciar el servicio (si no corre como servicio del sistema)
 ollama serve
 
-# En otra terminal, descargar el modelo por defecto
+# En otra terminal, descargar el modelo obligatorio
 ollama pull qwen2.5:3b
+```
 
-# Verificar modelos disponibles
+> [!NOTE]
+> El proyecto usa salida estructurada (`format` con JSON Schema). Se recomienda **Ollama 0.5 o superior**; las versiones actuales ya lo incluyen.
+
+#### Modelos opcionales del selector
+
+El frontend ofrece dos modelos adicionales. Solo hay que descargarlos si se van a elegir en el selector:
+
+| Modelo | ¿Obligatorio? | Tamaño aprox. | Recomendación |
+|--------|---------------|---------------|---------------|
+| `qwen2.5:1.5b` | No | ~1.0 GB | Equipos con 4-6 GB de RAM |
+| `llama3.2` | No | ~2.0 GB | Alternativa general |
+
+```bash
+ollama pull qwen2.5:1.5b   # opcional
+ollama pull llama3.2        # opcional
+
+# Verificar modelos instalados
 ollama list
 ```
+
+> [!IMPORTANT]
+> Si se elige en el selector un modelo que no está descargado, Ollama devuelve un error de modelo no encontrado y el backend responde `502`. Para el funcionamiento mínimo basta con `qwen2.5:3b`.
+
+#### Requisitos de hardware
+
+| Modelo | RAM recomendada | Nota |
+|--------|-----------------|------|
+| `qwen2.5:3b` | 8 GB en total (el modelo ocupa ~2-3 GB) | Funciona sin GPU; con GPU es más rápido |
+| `qwen2.5:1.5b` | 4-6 GB | Más rápido en equipos modestos |
+| `llama3.2` | 8 GB | Rendimiento similar a `qwen2.5:3b` |
+
+> [!NOTE]
+> La primera respuesta de un modelo puede tardar más porque Ollama debe cargarlo en memoria. Las siguientes suelen ser más rápidas.
 
 ### E. Ejecutar las aplicaciones
 
