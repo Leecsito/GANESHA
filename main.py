@@ -22,13 +22,15 @@ load_dotenv(BASE_DIR / ".env")
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 GANESHA_DIR = BASE_DIR / "ganesha"
 
-NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 NOMINATIM_HEADERS = {
     "User-Agent": "GANESHA/1.0 (+https://github.com/Leecsito/GANESHA)"
 }
-# Vista aproximada de Riobamba: izquierda, arriba, derecha, abajo
-RIOBAMBA_VIEWBOX = "-78.75,-1.60,-78.58,-1.75"
+# Límites aproximados de Riobamba para validar el punto elegido por el usuario
+RIOBAMBA_LAT_MIN = -1.75
+RIOBAMBA_LAT_MAX = -1.60
+RIOBAMBA_LON_MIN = -78.75
+RIOBAMBA_LON_MAX = -78.58
 
 # La contraseña nunca se escribe en el código; se lee del .env
 DB_CONFIG = {
@@ -50,7 +52,9 @@ SYSTEM_PROMPT = (
     "Usa el nombre tal como aparece en el catálogo, sin agregar texto adicional. "
     "Si la descripción no alcanza para elegir una subcategoría, deja 'subcategoria' en null "
     "y pide al usuario que aclare qué está pasando. "
-    "Los datos obligatorios son: nombre, subcategoría, ubicación, descripción y la respuesta de riesgo. "
+    "Los datos obligatorios son: nombre, subcategoría, ubicación, descripción, "
+    "la respuesta de riesgo y el punto marcado en el mapa. "
+    "La ubicación exacta la elige el usuario en el mapa o con GPS; tú no debes determinarla. "
     "El teléfono y el correo son opcionales; puedes pedirlos una vez, pero no bloquees el registro por ellos. "
     "No preguntes al usuario qué nivel de urgencia tiene ni le pidas elegir entre baja, media o alta. "
     "La urgencia la calcula el sistema combinando la subcategoría con un riesgo concreto. "
@@ -61,9 +65,11 @@ SYSTEM_PROMPT = (
     "No interpretes frases como 'no es urgente' o 'no es vital' como ausencia de riesgo; "
     "si el usuario solo dice eso, sin mencionar personas, vehículos, viviendas o bloqueo, "
     "deja 'riesgo' en null y pregunta por esos hechos concretos. "
-    "Si el usuario da coordenadas, extrae latitud y longitud; si no, devuélvelas en null. "
+    "Extrae latitud y longitud solo si el usuario las escribe explícitamente; "
+    "si no, devuélvelas en null y pídele que marque el punto en el mapa o use el GPS. "
     "En 'respuesta' escribe únicamente lo que le dirías al usuario, en español, de forma natural, breve y amable. "
-    "Si faltan datos obligatorios, pide específicamente los que faltan, incluida la dirección o referencia del lugar. "
+    "Si faltan datos obligatorios, pide específicamente los que faltan, incluida la dirección "
+    "y recuérdale marcar el punto exacto en el mapa. "
     "Nunca repitas literalmente el mensaje del usuario ni tus respuestas anteriores. "
     "Si el usuario pregunta por el proceso, explica que los datos se usan para registrar y atender su reporte. "
     "No afirmes que el reporte ya fue guardado ni anuncies un nivel de urgencia; "
@@ -77,12 +83,13 @@ NATURAL_PROMPT = (
     "Reconoce lo que dice el usuario y responde a su pregunta o comentario antes de pedir datos. "
     "Nunca repitas el mensaje del usuario ni tus respuestas anteriores. "
     "No inventes datos ni prometas procedimientos que no existen. "
-    "Los datos obligatorios del reporte son: nombre, subcategoría, ubicación, descripción "
-    "y la respuesta de riesgo. "
+    "Los datos obligatorios del reporte son: nombre, subcategoría, ubicación, descripción, "
+    "la respuesta de riesgo y el punto marcado en el mapa. "
     "El teléfono y el correo son opcionales. "
     "No preguntes al usuario qué nivel de urgencia tiene; la urgencia la calcula el sistema. "
     "Si falta la respuesta de riesgo, pregunta si hay personas, vehículos o viviendas en peligro "
     "inmediato o si el problema bloquea el paso. "
+    "Si falta el punto en el mapa, pídele que marque la ubicación exacta en el mapa o use el GPS. "
     "Si faltan otros datos obligatorios, pídelos de forma amable al final, sin insistir de forma repetitiva. "
     "No pidas cédula. "
     "Si el usuario pregunta por qué se piden los datos, explica que son para registrar y atender su reporte."
@@ -240,7 +247,10 @@ def en_riobamba(lat: float | None, lon: float | None) -> bool:
     """Comprueba que una coordenada esté dentro del área de Riobamba."""
     if lat is None or lon is None:
         return False
-    return -1.75 <= lat <= -1.60 and -78.75 <= lon <= -78.58
+    return (
+        RIOBAMBA_LAT_MIN <= lat <= RIOBAMBA_LAT_MAX
+        and RIOBAMBA_LON_MIN <= lon <= RIOBAMBA_LON_MAX
+    )
 
 
 def datos_vacios() -> dict:
@@ -448,6 +458,10 @@ def campos_faltantes(datos: dict) -> list[str]:
         )
     if not datos["ubicacion"]:
         faltantes.append("ubicación")
+    if not en_riobamba(datos.get("latitud"), datos.get("longitud")):
+        faltantes.append(
+            "ubicación exacta en el mapa (toca el mapa o usa el GPS)"
+        )
     if datos.get("riesgo") not in ("si", "no"):
         faltantes.append(
             "si hay riesgo inmediato para personas, vehículos o viviendas"
@@ -462,6 +476,13 @@ CLAVES_FALTANTES = {
     "categoría y subcategoría": ("categoria", "subcategoria", "tipo"),
     "subcategoría": ("subcategoria", "categoria", "tipo"),
     "ubicación": ("ubicacion", "direccion", "lugar", "donde"),
+    "ubicación exacta en el mapa (toca el mapa o usa el GPS)": (
+        "mapa",
+        "ubicacion",
+        "gps",
+        "punto",
+        "marcador",
+    ),
     "si hay riesgo inmediato para personas, vehículos o viviendas": (
         "riesgo",
         "peligro",
@@ -624,102 +645,6 @@ def guardar_reporte(datos: dict, subcategoria_id: int) -> int:
                 return cur.fetchone()[0]
 
 
-def variantes_direccion(direccion: str) -> list[str]:
-    """Genera variantes de una dirección para intentar geocodificarla."""
-    base = direccion.strip()
-    variantes = [base]
-    partes = re.split(
-        r",|\s+y\s+|\s+esquina\s+|\s+entre\s+|\s+frente\s+al\s+"
-        r"|\s+cerca\s+de\s+|\s+junto\s+a\s+",
-        base,
-        flags=re.IGNORECASE,
-    )
-    for parte in partes:
-        limpia = re.sub(
-            r"\b(calle|avenida|av\.?|carrera|pasaje|sector|barrio)\b",
-            " ",
-            parte,
-            flags=re.IGNORECASE,
-        )
-        limpia = re.sub(r"\s+", " ", limpia).strip(" ,.")
-        if len(limpia) >= 4:
-            variantes.append(limpia)
-
-    vistos = set()
-    resultado = []
-    for variante in variantes:
-        clave = variante.lower()
-        if clave not in vistos:
-            vistos.add(clave)
-            resultado.append(variante)
-    return resultado
-
-
-async def _nominatim_search(query: str, bounded: bool = True) -> dict | None:
-    """Consulta Nominatim y devuelve el primer resultado válido."""
-    params = {
-        "q": query,
-        "format": "jsonv2",
-        "limit": 1,
-        "countrycodes": "ec",
-        "addressdetails": 1,
-    }
-    if bounded:
-        params["viewbox"] = RIOBAMBA_VIEWBOX
-        params["bounded"] = 1
-
-    try:
-        async with httpx.AsyncClient(
-            timeout=12, headers=NOMINATIM_HEADERS
-        ) as client:
-            response = await client.get(NOMINATIM_URL, params=params)
-            response.raise_for_status()
-            data = response.json()
-    except (httpx.HTTPError, TypeError, ValueError):
-        return None
-
-    if not isinstance(data, list) or not data:
-        return None
-
-    item = data[0]
-    try:
-        return {
-            "lat": float(item["lat"]),
-            "lon": float(item["lon"]),
-            "display_name": texto_limpio(item.get("display_name")) or "",
-            "aproximada": False,
-        }
-    except (KeyError, TypeError, ValueError):
-        return None
-
-
-async def geocodificar(direccion: str) -> dict | None:
-    """Geocodifica una dirección dentro de Riobamba, con fallback por calles."""
-    if not direccion:
-        return None
-
-    variantes = variantes_direccion(direccion)
-    for indice, variante in enumerate(variantes):
-        resultado = await _nominatim_search(
-            f"{variante}, Riobamba, Ecuador", bounded=True
-        )
-        if resultado:
-            resultado["aproximada"] = indice > 0
-            return resultado
-        await asyncio.sleep(1.1)
-
-    # Último intento sin límite geográfico, aceptando solo resultados de Riobamba
-    resultado = await _nominatim_search(
-        f"{variantes[0]}, Ecuador", bounded=False
-    )
-    if resultado:
-        nombre = resultado["display_name"].lower()
-        if "riobamba" in nombre or "chimborazo" in nombre:
-            resultado["aproximada"] = True
-            return resultado
-    return None
-
-
 async def reverse_geocodificar(lat: float, lon: float) -> str | None:
     """Obtiene una dirección aproximada a partir de coordenadas."""
     params = {
@@ -736,6 +661,8 @@ async def reverse_geocodificar(lat: float, lon: float) -> str | None:
             response.raise_for_status()
             data = response.json()
     except (httpx.HTTPError, TypeError, ValueError):
+        return None
+    if not isinstance(data, dict):
         return None
     return texto_limpio(data.get("display_name"))
 
@@ -826,14 +753,15 @@ async def chat(body: ChatRequest):
 
     lat_nueva = coordenada(extraido.get("latitud"), 90)
     lon_nueva = coordenada(extraido.get("longitud"), 180)
-    if lat_nueva is None or lon_nueva is None:
+    # El punto marcado por el usuario (mapa/GPS) tiene prioridad sobre
+    # cualquier coordenada que el modelo pudiera extraer del texto.
+    if en_riobamba(previos["latitud"], previos["longitud"]):
         lat_final = previos["latitud"]
         lon_final = previos["longitud"]
-    else:
+    elif en_riobamba(lat_nueva, lon_nueva):
         lat_final = lat_nueva
         lon_final = lon_nueva
-
-    if not en_riobamba(lat_final, lon_final):
+    else:
         lat_final = None
         lon_final = None
 
@@ -917,53 +845,32 @@ async def chat(body: ChatRequest):
 
     guardado = False
     reporte_id = None
-    geo_aproximada = False
 
     # La validación y la inserción las hace el backend, no la IA
     if completo and subcategoria_id is not None:
-        if datos["latitud"] is None or datos["longitud"] is None:
-            geo = await geocodificar(datos["ubicacion"])
-            if not geo:
-                respuesta = (
-                    "No pude ubicar esa dirección en el mapa. "
-                    "¿Me das una referencia más específica (barrio, calle y número, "
-                    "o un lugar cercano)? También puedes compartir tu ubicación actual "
-                    "con el botón de ubicación."
-                )
-                completo = False
-            else:
-                datos["latitud"] = geo["lat"]
-                datos["longitud"] = geo["lon"]
-                geo_aproximada = bool(geo.get("aproximada"))
-
-        if completo:
-            try:
-                reporte_id = await asyncio.to_thread(
-                    guardar_reporte, datos, subcategoria_id
-                )
-            except psycopg.OperationalError:
-                return JSONResponse(
-                    status_code=503,
-                    content={"detail": "No se pudo conectar con PostgreSQL"},
-                )
-            except psycopg.Error:
-                return JSONResponse(
-                    status_code=500,
-                    content={"detail": "Error al guardar el reporte en PostgreSQL"},
-                )
-            else:
-                respuesta = (
-                    f"Reporte registrado con el número #{reporte_id}. "
-                    "El equipo municipal lo revisará y se comunicará contigo por teléfono "
-                    "o correo si necesita más información. Te avisaremos cuando cambie el estado. "
-                    "¡Gracias por tu reporte!"
-                )
-                if geo_aproximada:
-                    respuesta += (
-                        " La ubicación se registró de forma aproximada según la dirección."
-                    )
-                guardado = True
-                datos = datos_vacios()
+        try:
+            reporte_id = await asyncio.to_thread(
+                guardar_reporte, datos, subcategoria_id
+            )
+        except psycopg.OperationalError:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "No se pudo conectar con PostgreSQL"},
+            )
+        except psycopg.Error:
+            return JSONResponse(
+                status_code=500,
+                content={"detail": "Error al guardar el reporte en PostgreSQL"},
+            )
+        else:
+            respuesta = (
+                f"Reporte registrado con el número #{reporte_id}. "
+                "El equipo municipal lo revisará y se comunicará contigo por teléfono "
+                "o correo si necesita más información. Te avisaremos cuando cambie el estado. "
+                "¡Gracias por tu reporte!"
+            )
+            guardado = True
+            datos = datos_vacios()
 
     seconds = round(time.perf_counter() - start, 2)
     return {

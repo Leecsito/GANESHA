@@ -4,8 +4,8 @@
 **Alcance:** Esquema PostgreSQL, capa de persistencia y compatibilidad con el backend de chat  
 **Base de datos:** `ganesha`  
 **Estado del esquema:** reemplazo total **aplicado y verificado** en PostgreSQL (6 tablas)  
-**Estado del backend:** **migrado y probado**; `main.py` crea ciudadanos y reportes, calcula la urgencia con `urgencia_base` + riesgo y geocodifica la dirección  
-**Veredicto:** migración ejecutada. El cambio de base de datos fue total, no incremental, y el chat ya guarda reportes reales con marcador en el geoportal. Quedan mejoras de seguridad, índices y gestión de estados desde el panel administrativo.
+**Estado del backend:** **migrado y probado**; `main.py` crea ciudadanos y reportes, calcula la urgencia con `urgencia_base` + riesgo y exige que el usuario marque el punto exacto en el mapa o use GPS  
+**Veredicto:** migración ejecutada. El cambio de base de datos fue total, no incremental, y el chat ya guarda reportes reales con el punto elegido por el usuario en el geoportal. Quedan mejoras de seguridad, índices y gestión de estados desde el panel administrativo.
 
 ---
 
@@ -25,7 +25,7 @@ La base fue **reemplazada por completo**. La tabla `personas` ya no existe. El e
 | `historial_estados` | Trazabilidad de los cambios de estado |
 
 > [!IMPORTANT]
-> El reemplazo está completo y probado. La base contiene las 10 categorías, 55 subcategorías, 3 funcionarios, 8 ciudadanos y 15 reportes de prueba; el chat ciudadano crea reportes reales, calcula la urgencia con `urgencia_base` + riesgo y geocodifica la dirección. La prueba de integración con Ollama y PostgreSQL generó los reportes #18 y #20, que se verificaron y eliminaron; el reporte #19 (Juan Carlos Tapia) se conservó y se le asignaron coordenadas geocodificadas para que aparezca en el geoportal. El panel administrativo (`admin.py`) consulta el mismo esquema y su login funciona con las credenciales de prueba.
+> El reemplazo está completo y probado. La base contiene las 10 categorías, 55 subcategorías, 3 funcionarios, 8 ciudadanos y 15 reportes de prueba; el chat ciudadano crea reportes reales, calcula la urgencia con `urgencia_base` + riesgo y exige que el usuario marque el punto exacto en el mapa o use GPS. La prueba de integración con Ollama y PostgreSQL generó los reportes #18 y #20, que se verificaron y eliminaron; el reporte #19 (Juan Carlos Tapia) se conservó con coordenadas para que aparezca en el geoportal. El panel administrativo (`admin.py`) consulta el mismo esquema y su login funciona con las credenciales de prueba.
 
 ### 1.1 Qué cambió respecto al DDL propuesto inicialmente
 
@@ -256,8 +256,8 @@ La combinación `(categoria_id, nombre)` es única. El mismo nombre puede repeti
 | `cedula_valida()` | **Eliminada** | Reemplazada por validaciones de teléfono, correo, riesgo, coordenadas y catálogo |
 | `pedir_dato()` | **Migrado** | Pide nombre, subcategoría, ubicación, riesgo y descripción |
 | `urgencia` | **Calculada** | `calcular_urgencia()` combina `subcategorias.urgencia_base` con `riesgo = si/no` |
-| `geocodificar()` / `reverse_geocodificar()` | **Agregadas** | Nominatim/OpenStreetMap con límite de Riobamba y fallback por calles |
-| `POST /chat` | **Migrado** | Carga el catálogo, clasifica, calcula urgencia, geocodifica y guarda; devuelve `reporte_id` |
+| `en_riobamba()` / `reverse_geocodificar()` | **Agregadas** | Validan el punto elegido por el usuario y obtienen una etiqueta opcional desde GPS |
+| `POST /chat` | **Migrado** | Carga el catálogo, clasifica, calcula urgencia, valida el punto del mapa y guarda; devuelve `reporte_id` |
 | Captura de `UniqueViolation` | **Retirada** | El chat ya no maneja cédulas; `funcionarios.correo` se gestiona en el admin |
 | `DB_CONFIG` | **Correcto** | Apunta a `ganesha`, la base vigente, con el password de `.env` |
 
@@ -275,7 +275,8 @@ La combinación `(categoria_id, nombre)` es única. El mismo nombre puede repeti
 | `SALUDO` | **Actualizado** | Invita a describir el problema, el lugar y el contacto |
 | Objeto `datos` | **Migrado** | 11 campos con `datosVacios()`; se reinicia tras guardar |
 | Panel `datos` | **Actualizado** | Muestra nombre/contacto, categoría/subcategoría, urgencia calculada/ubicación, descripción y GPS si existe |
-| Botón 📍 | **Agregado** | Solicita la ubicación del navegador y adjunta latitud/longitud al reporte |
+| Mapa Leaflet | **Agregado** | El usuario toca el punto exacto y se coloca un marcador; no lo determina el programa |
+| Botón 📍 / Confirmar | **Agregados** | GPS para la ubicación actual y confirmación del punto seleccionado |
 | Aviso `✓ Datos guardados` | **Actualizado** | Ahora muestra `✓ Reporte #N registrado` |
 | Selector de modelos | **Correcto** | Se mantiene |
 
@@ -386,7 +387,7 @@ Casos mínimos:
 | 7 | **Media** | `ciudadanos.telefono` y `correo` no son únicos | Definir deduplicación o índices únicos parciales |
 | 8 | **Media** | No hay índices en claves foráneas, estado ni fecha | Crear índices (sección 7.1) |
 | 9 | **Media** | `TIMESTAMP` sin zona horaria | Evaluar `TIMESTAMPTZ` |
-| 10 | **Media** | `latitud` y `longitud` no validan rangos | Agregar `CHECK` (`-90..90`, `-180..180`) |
+| 10 | **Media** | `latitud` y `longitud` no validan rangos en la base | El backend valida con `coordenada()` y `en_riobamba()`; opcionalmente agregar `CHECK` (`-90..90`, `-180..180`) |
 | 11 | **Resuelto** | El chat infiere y valida la subcategoría contra el catálogo antes de guardar | Mantener el catálogo actualizado y probar nuevas subcategorías |
 | 12 | **Media** | No hay endpoint para crear/editar reportes desde el admin | Implementar cuando se cierre el flujo ciudadano |
 | 13 | **Baja** | `estado` usa `'en atencion'` sin tilde | Mantener el string exacto o normalizar a `en_atencion` |
@@ -423,7 +424,7 @@ CREATE INDEX idx_historial_funcionario   ON historial_estados (funcionario_id);
 - [x] Verificar el estado real con `\dt` y `SELECT COUNT(*)` (10/55/8/3/15/14).
 - [x] Cargar los datos de prueba del geoportal (`db/seed_test.sql`).
 - [x] Agregar `subcategorias.urgencia_base` y cargar 15 altas / 24 medias / 16 bajas (`db/migracion_urgencia.sql`).
-- [x] Geocodificar y actualizar las coordenadas del reporte #19.
+- [x] Asignar coordenadas iniciales al reporte #19 para que aparezca en el geoportal.
 - [ ] Crear índices recomendados.
 - [ ] Definir política `ON DELETE`.
 
@@ -435,7 +436,8 @@ CREATE INDEX idx_historial_funcionario   ON historial_estados (funcionario_id);
 - [x] Reemplazar `cedula_valida()` por validaciones de contacto, riesgo, coordenadas y catálogo.
 - [x] Actualizar `pedir_dato()` y `campos_faltantes()` para insistir en la dirección y el riesgo.
 - [x] Calcular la urgencia con `urgencia_base` + `riesgo` (sin preguntarle al usuario el nivel).
-- [x] Implementar geocodificación directa e inversa con Nominatim y fallback por calles.
+- [x] Agregar mapa Leaflet en el chat y botón GPS; el punto lo elige el usuario.
+- [x] Validar el punto con `en_riobamba()` y usar `reverse_geocodificar()` solo para la etiqueta textual.
 - [x] Actualizar `POST /chat` y sus errores.
 - [x] Probar la conversación completa con Ollama y PostgreSQL (reportes #19 y #20 verificados; #20 eliminado).
 - [ ] Registrar los cambios de estado en `historial_estados` desde el panel administrativo.
@@ -464,7 +466,7 @@ La migración se considera completada cuando:
 
 1. `\dt` muestra las seis tablas y no existe `personas`.
 2. `main.py` no contiene referencias a `personas` ni a `cedula`.
-3. El chat registra un ciudadano y un reporte con `subcategoria_id`, `ubicacion`, `riesgo`, `urgencia` calculada, `descripcion` y coordenadas geocodificadas.
+3. El chat registra un ciudadano y un reporte con `subcategoria_id`, `ubicacion`, `riesgo`, `urgencia` calculada, `descripcion` y coordenadas elegidas por el usuario en el mapa o GPS.
 4. Una subcategoría inexistente es rechazada por la FK.
 5. Una urgencia o estado inválido es rechazado por los `CHECK`.
 6. Un reporte puede quedar sin funcionario asignado.
@@ -487,7 +489,7 @@ El reemplazo total de la base de datos fue la decisión correcta:
 - El tipo de reporte se normalizó en `categorias` y `subcategorias`.
 - La base vigente tiene seis tablas relacionadas y un seed de catálogos.
 
-**Estado actual:** esquema aplicado y backend migrado. El chat ciudadano carga el catálogo, clasifica el problema, calcula la urgencia con `urgencia_base` + `riesgo`, geocodifica la dirección, crea o reutiliza el ciudadano y registra el reporte con `estado = 'pendiente'`. La conversación de prueba con `qwen2.5:3b` y PostgreSQL finalizó correctamente: pidió nombre, dirección y riesgo, guardó el reporte #20 con urgencia media y coordenadas aproximadas, y se eliminó después. El reporte #19 se conservó y se le asignaron coordenadas para que aparezca en el geoportal. Las siguientes acciones son de seguridad y gestión: autenticación real, protección del WebSocket, índices y endpoints para que el panel administrativo cambie estados y escriba en `historial_estados`.
+**Estado actual:** esquema aplicado y backend migrado. El chat ciudadano carga el catálogo, clasifica el problema, calcula la urgencia con `urgencia_base` + `riesgo`, exige que el usuario marque el punto exacto en el mapa o use GPS, crea o reutiliza el ciudadano y registra el reporte con `estado = 'pendiente'`. La conversación de prueba con `qwen2.5:3b` y PostgreSQL finalizó correctamente: pidió nombre, dirección y riesgo; sin el punto del mapa no guardó; con el punto confirmado guardó el reporte #20 con urgencia media, y se eliminó después. El reporte #19 se conservó con coordenadas para que aparezca en el geoportal. Las siguientes acciones son de seguridad y gestión: autenticación real, protección del WebSocket, índices y endpoints para que el panel administrativo cambie estados y escriba en `historial_estados`.
 
 ---
 

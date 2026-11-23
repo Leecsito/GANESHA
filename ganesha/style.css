@@ -163,6 +163,62 @@
       white-space: pre-line;
     }
 
+    .mapa-panel {
+      width: 100%;
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 0 20px 8px;
+    }
+
+    .mapa-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .mapa-header strong {
+      color: var(--text);
+      font-size: 13px;
+    }
+
+    #mapa {
+      width: 100%;
+      height: 220px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--panel);
+    }
+
+    .mapa-acciones {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+
+    .mapa-acciones button {
+      padding: 8px 12px;
+      font-size: 13px;
+    }
+
+    #confirmar-ubicacion {
+      border-color: #1f7a4d;
+      background: #1f7a4d;
+      color: #fff;
+      font-weight: 600;
+    }
+
+    #confirmar-ubicacion:disabled {
+      opacity: .5;
+      cursor: not-allowed;
+    }
+
     .aviso {
       height: 18px;
       margin-top: 2px;
@@ -207,6 +263,8 @@
       header { padding: 12px 14px; }
       main { padding: 8px 14px 16px; }
       .info { padding: 0 14px; }
+      .mapa-panel { padding: 0 14px 6px; }
+      #mapa { height: 180px; }
       form { padding: 10px 14px 14px; }
       .msg { max-width: 88%; }
     }

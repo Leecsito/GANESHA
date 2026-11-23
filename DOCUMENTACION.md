@@ -1,6 +1,6 @@
 # GANESHA — Documentación Técnica
 
-**Tipo:** Aplicación web con frontend ciudadano, panel administrativo con geoportal en tiempo real, cálculo de urgencia por subcategoría y geocodificación de direcciones, sobre PostgreSQL para categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados  
+**Tipo:** Aplicación web con frontend ciudadano, panel administrativo con geoportal en tiempo real, cálculo de urgencia por subcategoría y selección de ubicación exacta en mapa/GPS, sobre PostgreSQL para categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados  
 **Backend:** FastAPI (Python)  
 **Frontend:** HTML, CSS y JavaScript estático organizado por componentes (sin frameworks; Leaflet para el mapa)  
 **Motor de IA:** Ollama con modelos locales y salida estructurada JSON  
@@ -9,7 +9,7 @@
 **Control de versiones:** Git / GitHub (`Leecsito/GANESHA`)
 
 > [!IMPORTANT]
-> **Estado del esquema:** la base `ganesha` está en el esquema nuevo (6 tablas) y el backend del chat ya fue migrado: `main.py` crea ciudadanos y reportes, y clasifica el problema con el catálogo de categorías y subcategorías. La tabla `personas` ya no existe. Las secciones 3-5 describen el flujo actual; la sección 6 documenta el esquema vigente y la sección 12 el panel administrativo (`admisha`) con su geoportal en vivo. El historial y los riesgos de la migración están en [AUDITORIA.md](AUDITORIA.md).
+> **Estado del esquema:** la base `ganesha` está en el esquema nuevo (6 tablas) y el backend del chat ya fue migrado: `main.py` crea ciudadanos y reportes, clasifica el problema con el catálogo y exige que el usuario marque el punto exacto en el mapa o use GPS. La tabla `personas` ya no existe. Las secciones 3-5 describen el flujo actual; la sección 6 documenta el esquema vigente y la sección 12 el panel administrativo (`admisha`) con su geoportal en vivo. El historial y los riesgos de la migración están en [AUDITORIA.md](AUDITORIA.md).
 >
 > **Dos frontends:** `ganesha/` se ejecuta en el puerto 8000 con `main.py`; `admisha/` se ejecuta en el puerto 8001 con `admin.py`. El panel administrativo usa un WebSocket que consulta PostgreSQL cada 3 segundos para mostrar reportes nuevos sin recargar la página.
 
@@ -100,7 +100,7 @@ GANESHA/
 │  3. Normaliza y valida el estado recibido                          │
 │  4. Construye el prompt con el catálogo y los datos ya recogidos   │
 │  5. Llama a Ollama con salida estructurada (`format`)              │
-│  6. Resuelve categoría/subcategoría, riesgo, urgencia y coordenadas│
+│  6. Valida el punto del mapa, categoría, riesgo y urgencia          │
 │  7. Detecta repeticiones y pide una segunda respuesta si aplica    │
 │  8. Si los datos obligatorios están completos → INSERT             │
 │     ciudadano + reporte en una transacción                         │
@@ -122,12 +122,12 @@ GANESHA/
 1. **Entrada:** el frontend envía el historial completo de mensajes y el estado acumulado `datos` (`nombre`, `telefono`, `correo`, `categoria`, `subcategoria`, `ubicacion`, `riesgo`, `urgencia`, `descripcion`, `latitud`, `longitud`).
 2. **Catálogo:** `cargar_catalogo()` consulta `categorias` y `subcategorias` con sus descripciones y construye el texto que se inyecta en el prompt. Si PostgreSQL no responde, se devuelve `503`.
 3. **Aislamiento del reporte:** `mensajes_persona_actual()` busca el último mensaje del asistente cuyo contenido sea exactamente `"Reporte registrado"` y descarta todo lo anterior. Así, tras un registro, el nuevo reporte empieza con el contexto limpio aunque el chat visible conserve el historial.
-4. **Normalización del estado previo:** `texto_limitado()`, `telefono_valido()`, `correo_valido()`, `riesgo_valido()` y `coordenada()` validan y normalizan los campos; `normalizar_previos()` resuelve categoría/subcategoría contra el catálogo y calcula la urgencia.
+4. **Normalización del estado previo:** `texto_limitado()`, `telefono_valido()`, `correo_valido()`, `riesgo_valido()` y `coordenada()` validan y normalizan los campos; `en_riobamba()` comprueba que el punto elegido esté dentro de Riobamba; `normalizar_previos()` resuelve categoría/subcategoría contra el catálogo y calcula la urgencia.
 5. **Primera llamada a Ollama:** se envía el `SYSTEM_PROMPT` junto con el catálogo, el JSON de datos ya recogidos, `format=FORMAT`, `stream=false` y `temperature=0`.
 6. **Validación de la extracción:** si Ollama devuelve un JSON inválido o no es un objeto, se responde `502`. Los valores inválidos (riesgo, correo, teléfono, coordenadas, categoría/subcategoría) se descartan y se piden de nuevo.
 7. **Combinación de datos:** los valores nuevos solo sustituyen a los previos si son válidos; un `null` del modelo nunca borra un dato ya recogido.
 8. **Respuesta conversacional opcional:** si el modelo repite el mensaje del usuario o su propia respuesta anterior, o si el usuario acaba de aportar datos y aún faltan campos, se realiza una segunda llamada a Ollama con `NATURAL_PROMPT` (sin `format`). Si esa respuesta también es repetitiva, se usa la frase determinista de `pedir_dato()`.
-9. **Ubicación y guardado:** si faltan coordenadas, `geocodificar()` busca la dirección en OpenStreetMap dentro de Riobamba; si no la encuentra, pide una referencia más específica y no guarda. Si la ubicación es válida, `guardar_reporte()` busca o crea el ciudadano por correo/teléfono y crea el reporte en una sola transacción. El reporte nace con `estado = 'pendiente'` y `funcionario_id = NULL`.
+9. **Ubicación y guardado:** el usuario marca el punto exacto en el mapa del chat o usa el botón de GPS. `en_riobamba()` valida que esté dentro de Riobamba; si faltan coordenadas, no se guarda y se pide marcarlas. Si están, `guardar_reporte()` busca o crea el ciudadano por correo/teléfono y crea el reporte en una sola transacción. El reporte nace con `estado = 'pendiente'` y `funcionario_id = NULL`.
 10. **Respuesta:** se devuelve `respuesta`, el estado actualizado `datos`, la bandera `guardado`, el `reporte_id` y el tiempo total `seconds`.
 
 ### C. Máquina de Estados Lógica
@@ -136,8 +136,8 @@ GANESHA/
                     ┌──────────────────────────────┐
                     │ Faltan datos obligatorios    │
                     │ (nombre, subcategoría,       │
-                    │ ubicación, riesgo,           │
-                    │ descripción)                 │
+                    │ ubicación, punto en el mapa, │
+                    │ riesgo, descripción)         │
                     └──────────────┬───────────────┘
                                    │ usuario aporta datos
                                    ▼
@@ -145,7 +145,7 @@ GANESHA/
                     │ Datos incompletos            │
                     │ → se piden los faltantes     │
                     └──────────────┬───────────────┘
-                                   │ los 5 campos válidos +
+                                   │ datos + punto en Riobamba +
                                    │ subcategoría del catálogo
                                    ▼
                     ┌──────────────────────────────┐
@@ -206,9 +206,7 @@ GANESHA/
 | `calcular_urgencia(base, riesgo)` | Devuelve `alta` si hay riesgo; si no, la urgencia base de la subcategoría |
 | `base_urgencia(catalogo, categoria, subcategoria)` | Lee `urgencia_base` de la subcategoría |
 | `en_riobamba(lat, lon)` | Comprueba que una coordenada esté dentro del área de Riobamba |
-| `geocodificar(direccion)` | Busca la dirección en Nominatim dentro de Riobamba y devuelve lat/lon |
-| `reverse_geocodificar(lat, lon)` | Obtiene una referencia aproximada desde coordenadas GPS |
-| `variantes_direccion(direccion)` | Genera variantes de la dirección para el fallback de geocodificación |
+| `reverse_geocodificar(lat, lon)` | Obtiene una referencia textual desde el punto GPS elegido por el usuario (opcional) |
 | `coordenada(valor, limite)` | Convierte latitud/longitud a número y valida su rango |
 | `datos_vacios()` | Devuelve el estado inicial con todos los campos en `None` |
 | `cargar_catalogo()` | Consulta categorías y subcategorías con sus descripciones y genera el texto para el prompt |
@@ -284,8 +282,8 @@ Los campos de `datos` son:
 | `riesgo` | TEXT | Sí | `si` o `no`; lo extrae la IA de una pregunta concreta |
 | `urgencia` | TEXT | Calculada | `baja`, `media` o `alta`; la calcula el backend con `urgencia_base` + `riesgo` |
 | `descripcion` | TEXT | Sí | Detalle del problema |
-| `latitud` | REAL | Recomendado | Coordenada entre -90 y 90; si falta, se intenta geocodificar |
-| `longitud` | REAL | Recomendado | Coordenada entre -180 y 180; si falta, se intenta geocodificar |
+| `latitud` | REAL | Sí | Punto elegido por el usuario en el mapa o GPS; dentro de Riobamba |
+| `longitud` | REAL | Sí | Punto elegido por el usuario en el mapa o GPS; dentro de Riobamba |
 
 ### B. Cuerpo de la respuesta exitosa
 
@@ -337,7 +335,7 @@ Los campos de `datos` son:
 >
 > Una subcategoría que no pertenece al catálogo nunca se guarda: `resolver_subcategoria()` la rechaza y el chat vuelve a pedir una clasificación válida.
 >
-> Si la dirección no se puede geocodificar, el backend **no guarda** el reporte y responde `200` pidiendo una referencia más específica o el uso del botón de ubicación. Esto evita reportes sin marcador en el geoportal.
+> Si el usuario no marcó un punto en el mapa ni usó el GPS, el backend **no guarda** el reporte y responde `200` pidiendo que marque la ubicación exacta. Esto evita reportes sin marcador o con una ubicación determinada por el programa.
 
 ---
 
@@ -537,7 +535,7 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 | Variable | Tipo | Descripción |
 |----------|------|-------------|
 | `history` | ARRAY | Historial de mensajes enviado completo en cada petición; inicia con el saludo del asistente |
-| `datos` | OBJECT | Datos acumulados del reporte en curso (10 campos) |
+| `datos` | OBJECT | Datos acumulados del reporte en curso (11 campos) |
 | `busy` | BOOLEAN | Bloquea envío, limpieza y cambio de modelo mientras hay una petición en vuelo |
 | `avisoTimer` | TIMER | Controla la desaparición del aviso de éxito a los 3 segundos |
 
@@ -561,7 +559,9 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 5. **Error:** elimina la burbuja temporal y la del usuario, revierte `history`, devuelve el texto al input y pinta una burbuja roja con el mensaje de error. Un `TypeError` se traduce como `"No se pudo conectar con el servidor"`.
 6. **Limpiar chat:** reinicia `history`, `datos`, el área de mensajes y el aviso; vuelve a pintar el saludo inicial.
 7. **Panel de estado:** muestra nombre y contacto, categoría/subcategoría, urgencia/ubicación y descripción con los valores acumulados en tiempo real. Si hay coordenadas GPS, añade una línea con latitud/longitud.
-8. **Botón 📍:** usa `navigator.geolocation` para adjuntar la ubicación actual al reporte; si el usuario lo usa, el backend omite la geocodificación por dirección y, si falta la dirección, la obtiene por geocodificación inversa.
+8. **Mapa:** el panel muestra un mapa Leaflet centrado en Riobamba. El usuario toca el punto exacto y se coloca un marcador; `datos.latitud` y `datos.longitud` se actualizan.
+9. **Botón 📍:** usa `navigator.geolocation` para colocar el marcador en la ubicación actual. Si el usuario no escribió una dirección, el backend puede obtener una etiqueta textual con geocodificación inversa.
+10. **Confirmar ubicación:** envía el mensaje `"Ubicación confirmada en el mapa."`; el backend valida el punto y guarda el reporte si el resto de datos está completo.
 
 ### C. Detalles de interfaz
 
@@ -569,8 +569,10 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 |----------|----------------|
 | Selector de modelo | Opciones `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b`; se deshabilita durante la petición |
 | Botón `Enviar` | Se deshabilita mientras `busy` es `true` |
-| Botón 📍 | Solicita la ubicación GPS del navegador y adjunta latitud/longitud al reporte |
-| Botón `Limpiar chat` | Reinicia la conversación y el estado |
+| Mapa Leaflet | El usuario toca el punto exacto del problema; se coloca un marcador azul |
+| Botón 📍 | Solicita la ubicación GPS del navegador y coloca el marcador |
+| Botón `✓ Confirmar ubicación` | Envía el punto seleccionado al chat para completar el reporte |
+| Botón `Limpiar chat` | Reinicia la conversación, el estado y el mapa |
 | Panel de datos | Usa `white-space: pre-line` para mostrar varias líneas |
 | Burbujas | `textContent` en lugar de `innerHTML` para evitar inyección de HTML |
 | Responsive | Ancho máximo de 860 px y adaptación a móviles por debajo de 600 px |
@@ -587,8 +589,8 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 2. **Catálogo obligatorio:** la subcategoría debe existir en `subcategorias` y pertenecer a su categoría. `resolver_subcategoria()` normaliza tildes y mayúsculas, y rechaza cualquier valor que no esté en el catálogo. Sin subcategoría válida no se guarda el reporte.
 3. **Datos obligatorios:** `nombre`, `subcategoria`, `ubicacion`, `riesgo` y `descripcion`. El teléfono y el correo son opcionales; el chat puede pedirlos, pero no bloquean el registro.
 4. **Urgencia determinada por el sistema:** el chat **no** pregunta al usuario si el reporte es de urgencia baja, media o alta. La IA hace una pregunta concreta sobre peligro inmediato y devuelve `riesgo = si/no`. `calcular_urgencia()` aplica: `riesgo = si` → `alta`; `riesgo = no` → `urgencia_base` de la subcategoría. La base se guarda en `subcategorias.urgencia_base`.
-5. **Coordenadas:** `coordenada()` valida latitud entre -90 y 90 y longitud entre -180 y 180; `en_riobamba()` exige que el punto caiga dentro del área de Riobamba. Si el usuario comparte su ubicación con el botón 📍, se usan esas coordenadas; si están fuera de Riobamba, se descartan y se geocodifica la dirección.
-6. **Geocodificación obligatoria para el mapa:** `geocodificar()` consulta Nominatim/OpenStreetMap con la dirección y un `viewbox` de Riobamba. Si no encuentra la dirección, el backend no guarda el reporte y pide una referencia más específica o el uso del botón de ubicación.
+5. **Coordenadas:** `coordenada()` valida latitud entre -90 y 90 y longitud entre -180 y 180; `en_riobamba()` exige que el punto caiga dentro del área de Riobamba. Si el usuario comparte su ubicación con el botón 📍 o marca el mapa, se usan esas coordenadas; si están fuera de Riobamba, se descartan y se pide marcar el punto de nuevo.
+6. **Ubicación elegida por el usuario:** el chat muestra un mapa Leaflet; el usuario toca el punto exacto o usa el botón de GPS. El backend **no** geocodifica la dirección para decidir el punto. `en_riobamba()` valida que el punto esté dentro del área de Riobamba; si falta, no se guarda. `reverse_geocodificar()` solo se usa para obtener una etiqueta textual cuando el usuario usa GPS y no escribió una dirección.
 7. **Nunca borrar datos con `null`:** la combinación usa `valor_nuevo or valor_previo`, de modo que una extracción incompleta no elimina información ya capturada.
 8. **Anti-repetición:** `es_repeticion()` compara la respuesta normalizada (sin tildes, signos ni mayúsculas) contra el último mensaje del usuario y la última respuesta del asistente. Si coincide, se considera eco.
 9. **Insistencia en datos faltantes:** `faltantes_sin_mencionar()` evita repetir campos que la IA ya preguntó; si falta alguno, `pedir_dato()` añade una solicitud determinista. Así el chat no concluye hasta tener nombre, dirección, riesgo y descripción.
@@ -614,7 +616,7 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 | PostgreSQL | 13 o superior, con una base de datos llamada `ganesha` |
 | Ollama | 0.5 o superior, instalado y en ejecución en `http://127.0.0.1:11434` |
 | Modelo | `qwen2.5:3b` descargado (**obligatorio**); los demás modelos del selector son opcionales |
-| Internet | Necesario para geocodificar con Nominatim/OpenStreetMap y cargar los tiles del geoportal |
+| Internet | Necesario para cargar el mapa Leaflet/OpenStreetMap del chat y del geoportal; la geocodificación inversa es opcional |
 
 ### B. Preparación del entorno
 
@@ -808,12 +810,12 @@ http://127.0.0.1:8001/docs
 1. Elegir el modelo en el selector superior (debe existir en `ollama list`).
 2. Describir el problema: qué pasa, dónde ocurre y el nombre de contacto. El chat preguntará si hay riesgo inmediato para personas, vehículos o viviendas; **no** te pedirá elegir un nivel de urgencia. Ejemplo: `Hay un bache grande en la Av. Daniel León Borja frente al Terminal. Es peligroso para los carros. Me llamo Ana Pérez y mi teléfono es 0991234567.`
 3. El panel inferior muestra los datos que se van capturando: nombre/contacto, categoría/subcategoría, urgencia calculada/ubicación, descripción y, si se usó, la ubicación GPS.
-4. Si quieres aportar la ubicación exacta, pulsa el botón 📍 antes de enviar; el navegador pedirá permiso para usar tu ubicación.
-5. Cuando los datos obligatorios estén completos y la dirección se pueda ubicar en el mapa, el backend crea el ciudadano (si hace falta) y el reporte. Aparecerá `✓ Reporte #N registrado` y el formulario quedará listo para un nuevo reporte. Si la dirección no se encuentra, el chat pedirá una referencia más específica y no guardará todavía.
-6. Usar `Limpiar chat` para reiniciar manualmente la conversación y el estado.
+4. Marca el punto exacto: toca el mapa en el lugar del problema o pulsa **📍 Usar mi ubicación** si estás en el sitio. Luego pulsa **✓ Confirmar ubicación**.
+5. Cuando los datos obligatorios estén completos y el punto esté marcado dentro de Riobamba, el backend crea el ciudadano (si hace falta) y el reporte. Aparecerá `✓ Reporte #N registrado` y el formulario quedará listo para un nuevo reporte. Si falta el punto, el chat pedirá que lo marques y no guardará todavía.
+6. Usar `Limpiar chat` para reiniciar manualmente la conversación, el estado y el mapa.
 
 > [!NOTE]
-> El modelo puede pedir aclaraciones si no alcanza a clasificar el problema. Si Ollama no está corriendo, el backend responde `503`; si PostgreSQL no está disponible, también. La creación del reporte no depende de que el usuario dé teléfono o correo. La geocodificación requiere conexión a internet y respeta el límite de 1 petición por segundo de Nominatim.
+> El modelo puede pedir aclaraciones si no alcanza a clasificar el problema. Si Ollama no está corriendo, el backend responde `503`; si PostgreSQL no está disponible, también. La creación del reporte no depende de que el usuario dé teléfono o correo. El mapa Leaflet necesita conexión a internet para los tiles de OpenStreetMap; la geocodificación inversa es opcional.
 
 ### G. Prueba rápida con `curl`
 
@@ -836,11 +838,11 @@ curl -X POST http://127.0.0.1:8000/chat \
 | `DB_CONFIG["user"]` | `main.py` / `admin.py` | `postgres` | Usuario de PostgreSQL |
 | `DB_CONFIG["connect_timeout"]` | `main.py` / `admin.py` | `5` s | Timeout de conexión a la base de datos |
 | `OLLAMA_URL` | `main.py` | `http://127.0.0.1:11434/api/chat` | Endpoint de Ollama (IPv4) |
-| `NOMINATIM_URL` | `main.py` | `https://nominatim.openstreetmap.org/search` | Geocodificación de direcciones |
-| `NOMINATIM_REVERSE_URL` | `main.py` | `https://nominatim.openstreetmap.org/reverse` | Geocodificación inversa para GPS |
-| `RIOBAMBA_VIEWBOX` | `main.py` | `-78.75,-1.60,-78.58,-1.75` | Límite geográfico de Riobamba para Nominatim |
+| `NOMINATIM_REVERSE_URL` | `main.py` | `https://nominatim.openstreetmap.org/reverse` | Etiqueta textual para un punto GPS (opcional) |
+| `RIOBAMBA_LAT_MIN/MAX` | `main.py` | `-1.75` / `-1.60` | Límite de latitud para validar el punto |
+| `RIOBAMBA_LON_MIN/MAX` | `main.py` | `-78.75` / `-78.58` | Límite de longitud para validar el punto |
 | Timeout de Ollama | `main.py` | `120` s | Timeout de `httpx.AsyncClient` en ambas llamadas |
-| Timeout de Nominatim | `main.py` | `12` s | Timeout de geocodificación |
+| Timeout de geocodificación inversa | `main.py` | `12` s | Timeout de Nominatim |
 | `temperature` | `main.py` | `0` | Determinismo de las respuestas |
 | Modelo por defecto | `main.py` / frontend | `qwen2.5:3b` | Modelo usado si el cliente no envía otro |
 | Modelos del selector | `ganesha/index.html` | `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b` | Deben existir en Ollama para funcionar |
@@ -871,8 +873,8 @@ curl -X POST http://127.0.0.1:8000/chat \
 16. **WebSocket por consulta periódica:** el backend del geoportal consulta la base cada 3 segundos. Es simple y detecta inserts directos, pero no escala como LISTEN/NOTIFY ni como eventos push. Es una decisión deliberada del prototipo.
 17. **WebSocket sin autenticación:** `/ws/reportes` no valida sesión; cualquier cliente que conozca la URL puede escuchar los reportes. Es aceptable en local, no en exposición pública.
 18. **Sin gestión de reportes desde el admin:** el geoportal solo consulta y muestra. No hay endpoints para crear, editar, asignar funcionario o cambiar el estado de un reporte, ni una UI para `historial_estados`.
-19. **Dependencia de Nominatim:** la geocodificación usa el servicio público de OpenStreetMap (máximo 1 petición/segundo, con User-Agent). Si el servicio falla o no encuentra la dirección, el reporte no se guarda hasta que el usuario dé una referencia más precisa o comparta su ubicación.
-20. **Direcciones aproximadas:** para intersecciones que Nominatim no resuelve (por ejemplo, “Lizarzaburu y Manabí”), el backend geocodifica una de las calles y marca la ubicación como aproximada. El marcador puede quedar a unas cuadras del punto exacto.
+19. **Dependencia del mapa Leaflet/OpenStreetMap:** el chat y el geoportal cargan Leaflet y los tiles desde CDN. Sin internet no se puede marcar visualmente el punto; el botón de GPS sigue funcionando, pero el usuario no verá el mapa.
+20. **Geocodificación inversa opcional:** si el usuario marca el mapa pero no escribe una dirección, el backend intenta obtener una etiqueta textual con Nominatim. Si falla, usa `Ubicación GPS (lat, lon)`. El punto del mapa sigue siendo el que eligió el usuario.
 21. **`urgencia_base` es una decisión de negocio:** los 15/24/16 valores asignados son una propuesta inicial. Deben revisarse con el municipio y ajustarse en `subcategorias.urgencia_base` sin tocar el código.
 
 ---
