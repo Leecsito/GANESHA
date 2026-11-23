@@ -28,17 +28,33 @@
 
     function datosVacios() {
       return {
+        cedula: null,
         nombre: null,
         telefono: null,
         correo: null,
         categoria: null,
         subcategoria: null,
         ubicacion: null,
+        afectados: null,
+        desde_cuando: null,
+        grupos_vulnerables: null,
+        bloqueo: null,
+        solicitud: null,
         riesgo: null,
         urgencia: null,
         descripcion: null,
         latitud: null,
-        longitud: null
+        longitud: null,
+        hechos: [],
+        pregunta_pendiente: null,
+        campos_preguntados: [],
+        intentos: {},
+        intencion: null,
+        emergencia: false,
+        fuera_de_alcance: false,
+        multiples_problemas: false,
+        otros_confirmado: false,
+        estado_flujo: null
       };
     }
 
