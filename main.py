@@ -2381,6 +2381,8 @@ def siguiente_pregunta(datos: dict, catalogo: dict) -> tuple[str, str] | None:
         )
     if not datos.get("hechos"):
         return "descripcion", "Cuéntame qué está pasando, con tus palabras."
+    if redactar_descripcion(datos) is None:
+        return "descripcion", "Cuéntame un poco más del problema para poder describirlo."
     if not datos.get("ubicacion"):
         return "ubicacion", "¿Dónde ocurre? Puedes darme una calle, un sector o una referencia."
     if not en_riobamba(datos.get("latitud"), datos.get("longitud")):
@@ -2887,6 +2889,8 @@ def validar_respuesta(
         "categoria",
         "subcategoria",
         "catalogo",
+        "urgencia",
+        "riesgo",
         "nivel de urgencia",
         "nivel de riesgo",
         "baja media o alta",

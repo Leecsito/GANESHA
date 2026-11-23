@@ -24,7 +24,7 @@
     let mapaInput = null;
     let mapaResultados = null;
 
-    const SALUDO = "Hola. Soy GANESHA. Cuéntame qué problema quieres reportar: qué está pasando, dónde ocurre y qué tan urgente es. También dime tu nombre y, si quieres, un teléfono o correo de contacto.";
+    const SALUDO = "Hola. Soy GANESHA. Cuéntame con tus palabras qué está pasando y dónde ocurre. No necesitas conocer categorías ni niveles de urgencia; si falta algo, te haré una o dos preguntas.";
 
     function datosVacios() {
       return {
@@ -54,6 +54,10 @@
         fuera_de_alcance: false,
         multiples_problemas: false,
         otros_confirmado: false,
+        alerta_seguridad: false,
+        confirmado: false,
+        confianza_clasificacion: null,
+        requiere_aclaracion: false,
         estado_flujo: null
       };
     }
@@ -128,7 +132,7 @@
 
     function setUbicacion(lat, lon, origen = "mapa") {
       if (lat < -1.80 || lat > -1.55 || lon < -78.80 || lon > -78.53) {
-        mostrarAviso("El punto está fuera de Riobamba");
+        mostrarAviso("El punto está fuera de Riobamba", "error");
         return;
       }
 
@@ -292,23 +296,43 @@
       if (confirmarBtn) confirmarBtn.disabled = value || datos.latitud == null;
     }
 
+    function resumirTexto(texto, maximo = 170) {
+      const limpio = (texto || "").replace(/\s+/g, " ").trim();
+      if (!limpio) return "—";
+      return limpio.length > maximo ? limpio.slice(0, maximo - 3) + "..." : limpio;
+    }
+
     function actualizarDatos() {
       const mostrar = (valor) => valor || "—";
       const contacto = datos.telefono || datos.correo || "—";
+      const problema =
+        Array.isArray(datos.hechos) && datos.hechos.length
+          ? datos.hechos.join(" ")
+          : datos.descripcion || "";
       const lineas = [
-        `Nombre: ${mostrar(datos.nombre)} | Contacto: ${contacto}`,
-        `Categoría: ${mostrar(datos.categoria)} | Subcategoría: ${mostrar(datos.subcategoria)}`,
-        `Urgencia: ${mostrar(datos.urgencia)} | Ubicación: ${mostrar(datos.ubicacion)}`
+        `Nombre: ${mostrar(datos.nombre)} | Cédula: ${mostrar(datos.cedula)} | Contacto: ${contacto}`,
+        `Problema: ${resumirTexto(problema)}`,
+        `Ubicación: ${mostrar(datos.ubicacion)}`,
+        `Desde: ${mostrar(datos.desde_cuando)} | Afecta a: ${mostrar(datos.afectados)}`
       ];
-      if (datos.descripcion) lineas.push(`Descripción: ${datos.descripcion}`);
+      if (datos.grupos_vulnerables && datos.grupos_vulnerables !== "no precisado") {
+        lineas.push(`Personas vulnerables: ${datos.grupos_vulnerables}`);
+      }
+      if (datos.riesgo === "si") {
+        lineas.push("Peligro inmediato: sí");
+      } else if (datos.riesgo === "no_determinado") {
+        lineas.push("Peligro inmediato: no confirmado");
+      }
+      if (datos.bloqueo === "si") lineas.push("Paso bloqueado: sí");
       if (datos.latitud != null && datos.longitud != null) {
-        lineas.push(`Ubicación GPS: ${datos.latitud}, ${datos.longitud}`);
+        lineas.push(`Punto marcado: ${datos.latitud}, ${datos.longitud}`);
       }
       datosEl.textContent = lineas.join("\n");
     }
 
-    function mostrarAviso(texto) {
-      avisoEl.textContent = "✓ " + texto;
+    function mostrarAviso(texto, tipo = "ok") {
+      const icono = tipo === "ok" ? "✓ " : "! ";
+      avisoEl.textContent = icono + texto;
       avisoEl.classList.add("visible");
       clearTimeout(avisoTimer);
       avisoTimer = setTimeout(() => avisoEl.classList.remove("visible"), 3000);
@@ -322,7 +346,7 @@
 
     function usarUbicacion() {
       if (!navigator.geolocation) {
-        mostrarAviso("Tu navegador no permite obtener la ubicación");
+        mostrarAviso("Tu navegador no permite obtener la ubicación", "error");
         return;
       }
 
@@ -334,7 +358,7 @@
         },
         () => {
           if (geoBtn) geoBtn.disabled = false;
-          mostrarAviso("No se pudo obtener la ubicación");
+          mostrarAviso("No se pudo obtener la ubicación", "error");
         },
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
       );
@@ -352,7 +376,7 @@
       addBubble("assistant", SALUDO);
     }
 
-    async function enviarTexto(texto) {
+    async function enviarTexto(texto, evento = null) {
       const text = texto.trim();
       if (!text || busy) return;
 
@@ -372,7 +396,8 @@
           body: JSON.stringify({
             model,
             messages: history.map(({ role, content }) => ({ role, content })),
-            datos
+            datos,
+            evento
           })
         });
 
@@ -420,10 +445,10 @@
 
     function confirmarUbicacion() {
       if (datos.latitud == null || datos.longitud == null) {
-        mostrarAviso("Primero marca el punto en el mapa");
+        mostrarAviso("Primero marca el punto en el mapa", "error");
         return;
       }
-      enviarTexto("Ubicación confirmada en el mapa.");
+      enviarTexto("Ya marqué el punto en el mapa.", "ubicacion_confirmada");
     }
 
     clearBtn.addEventListener("click", () => {
