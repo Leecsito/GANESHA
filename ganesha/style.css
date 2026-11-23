@@ -153,6 +153,7 @@
     .datos {
       font-size: 12px;
       color: var(--muted);
+      white-space: pre-line;
     }
 
     .aviso {

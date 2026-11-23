@@ -9,7 +9,7 @@
 **Control de versiones:** Git / GitHub (`Leecsito/GANESHA`)
 
 > [!IMPORTANT]
-> **Estado del esquema:** la base `ganesha` fue actualizada y ya no contiene la tabla `personas`. El backend de chat (`main.py`) todavía ejecuta `INSERT INTO personas`, por lo que el guardado quedará pendiente hasta migrar el código al nuevo esquema. Las secciones 3, 4, 5, 7 y 8 describen el frontend ciudadano; la sección 6 documenta el esquema vigente y la sección 12 el panel administrativo (`admisha`) con su geoportal en vivo. El plan de migración y los riesgos están en [AUDITORIA.md](AUDITORIA.md).
+> **Estado del esquema:** la base `ganesha` está en el esquema nuevo (6 tablas) y el backend del chat ya fue migrado: `main.py` crea ciudadanos y reportes, y clasifica el problema con el catálogo de categorías y subcategorías. La tabla `personas` ya no existe. Las secciones 3-5 describen el flujo actual; la sección 6 documenta el esquema vigente y la sección 12 el panel administrativo (`admisha`) con su geoportal en vivo. El historial y los riesgos de la migración están en [AUDITORIA.md](AUDITORIA.md).
 >
 > **Dos frontends:** `ganesha/` se ejecuta en el puerto 8000 con `main.py`; `admisha/` se ejecuta en el puerto 8001 con `admin.py`. El panel administrativo usa un WebSocket que consulta PostgreSQL cada 3 segundos para mostrar reportes nuevos sin recargar la página.
 
@@ -84,9 +84,9 @@ GANESHA/
 
 ```
 ┌────────────────────────────────────────────────────────────────────┐
-│                        Navegador (index.html)                      │
+│                      Navegador (ganesha/)                          │
 │  - Historial de conversación en memoria (`history`)                │
-│  - Datos acumulados de la persona (`datos`)                        │
+│  - Datos acumulados del reporte (`datos`)                          │
 │  - Selector de modelo / Limpiar chat                               │
 └───────────────────────────────┬────────────────────────────────────┘
                                 │ POST /chat
@@ -95,45 +95,49 @@ GANESHA/
 ┌────────────────────────────────────────────────────────────────────┐
 │                         FastAPI (main.py)                          │
 │                                                                    │
-│  1. Recorta la conversación a la persona actual                    │
-│     (`mensajes_persona_actual`)                                    │
-│  2. Normaliza el estado recibido (`texto_limpio`, `cedula_valida`) │
-│  3. Construye el prompt con los datos ya recogidos                 │
-│  4. Llama a Ollama con salida estructurada (`format`)              │
-│  5. Parsea, valida y combina sin pisar datos previos               │
-│  6. Detecta repeticiones y decide si pide una segunda respuesta    │
-│  7. Si los 3 datos son válidos → INSERT en PostgreSQL              │
+│  1. Carga el catálogo de categorías/subcategorías desde PostgreSQL │
+│  2. Recorta la conversación al reporte actual                      │
+│  3. Normaliza y valida el estado recibido                          │
+│  4. Construye el prompt con el catálogo y los datos ya recogidos   │
+│  5. Llama a Ollama con salida estructurada (`format`)              │
+│  6. Resuelve categoría/subcategoría, urgencia y coordenadas        │
+│  7. Detecta repeticiones y pide una segunda respuesta si aplica    │
+│  8. Si los datos obligatorios están completos → INSERT             │
+│     ciudadano + reporte en una transacción                         │
 └───────────────┬────────────────────────────────┬───────────────────┘
-                │ POST /api/chat                 │ INSERT INTO personas
-                ▼                                ▼
+                │ POST /api/chat                 │ INSERT INTO ciudadanos
+                ▼                                │ INSERT INTO reportes
 ┌──────────────────────────────┐     ┌──────────────────────────────┐
 │      Ollama (local)          │     │        PostgreSQL            │
-│  http://localhost:11434      │     │  DB: ganesha                 │
-│  Modelo: qwen2.5:3b (def.)   │     │  Tabla: personas             │
+│  http://127.0.0.1:11434      │     │  DB: ganesha                 │
+│  Modelo: qwen2.5:3b (def.)   │     │  6 tablas del esquema        │
 └──────────────────────────────┘     └──────────────────────────────┘
 ```
 
 > [!NOTE]
-> El diagrama refleja el código actual de `main.py`, que todavía apunta a la tabla heredada `personas`. El esquema vigente de PostgreSQL es el de la sección 6 y no incluye esa tabla; la migración del backend está pendiente.
+> El backend ya está migrado al esquema vigente: no existe ninguna referencia a la tabla `personas`. El reporte se guarda en `reportes` y el ciudadano en `ciudadanos`; `funcionario_id` queda en `NULL` hasta que un funcionario lo atienda.
 
 ### B. Flujo de una Petición (`POST /chat`)
 
-1. **Entrada:** el frontend envía el historial completo de mensajes y el estado acumulado `datos` (`nombre`, `apellido`, `cedula`).
-2. **Aislamiento de persona:** `mensajes_persona_actual()` busca el último mensaje del asistente cuyo contenido sea exactamente `"Datos guardados"` y descarta todo lo anterior. Así, tras un registro, la nueva persona empieza con el contexto limpio aunque el chat visible conserve el historial.
-3. **Normalización del estado previo:** `texto_limpio()` recorta y convierte cadenas vacías en `None`; `cedula_valida()` elimina espacios y guiones y exige exactamente 10 dígitos.
-4. **Primera llamada a Ollama:** se envía el `SYSTEM_PROMPT` junto con el JSON de datos ya recogidos, `format=FORMAT`, `stream=false` y `temperature=0`.
-5. **Validación de la extracción:** si Ollama devuelve un JSON inválido o no es un objeto, se responde `502`. Si devuelve una cédula no vacía pero inválida, se descarta y se pide de nuevo.
-6. **Combinación de datos:** los valores nuevos solo sustituyen a los previos si son válidos; un `null` del modelo nunca borra un dato ya recogido.
-7. **Respuesta conversacional opcional:** si el modelo repite el mensaje del usuario o su propia respuesta anterior, o si el usuario acaba de aportar datos y aún faltan campos, se realiza una segunda llamada a Ollama con `NATURAL_PROMPT` (sin `format`). Si esa respuesta también es repetitiva, se usa la frase determinista de `pedir_dato()`.
-8. **Guardado (código actual):** si `nombre`, `apellido` y `cedula` están completos y la cédula es válida, se ejecuta el `INSERT` en la tabla heredada `personas` dentro de `asyncio.to_thread` para no bloquear el event loop. Este paso está pendiente de migración al esquema vigente (sección 6).
-9. **Respuesta:** se devuelve `respuesta`, el estado actualizado `datos`, la bandera `guardado` y el tiempo total `seconds`.
+1. **Entrada:** el frontend envía el historial completo de mensajes y el estado acumulado `datos` (`nombre`, `telefono`, `correo`, `categoria`, `subcategoria`, `ubicacion`, `urgencia`, `descripcion`, `latitud`, `longitud`).
+2. **Catálogo:** `cargar_catalogo()` consulta `categorias` y `subcategorias` con sus descripciones y construye el texto que se inyecta en el prompt. Si PostgreSQL no responde, se devuelve `503`.
+3. **Aislamiento del reporte:** `mensajes_persona_actual()` busca el último mensaje del asistente cuyo contenido sea exactamente `"Reporte registrado"` y descarta todo lo anterior. Así, tras un registro, el nuevo reporte empieza con el contexto limpio aunque el chat visible conserve el historial.
+4. **Normalización del estado previo:** `texto_limitado()`, `telefono_valido()`, `correo_valido()`, `urgencia_valida()` y `coordenada()` validan y normalizan los campos; `normalizar_previos()` resuelve categoría/subcategoría contra el catálogo.
+5. **Primera llamada a Ollama:** se envía el `SYSTEM_PROMPT` junto con el catálogo, el JSON de datos ya recogidos, `format=FORMAT`, `stream=false` y `temperature=0`.
+6. **Validación de la extracción:** si Ollama devuelve un JSON inválido o no es un objeto, se responde `502`. Los valores inválidos (urgencia, correo, teléfono, coordenadas, categoría/subcategoría) se descartan y se piden de nuevo.
+7. **Combinación de datos:** los valores nuevos solo sustituyen a los previos si son válidos; un `null` del modelo nunca borra un dato ya recogido.
+8. **Respuesta conversacional opcional:** si el modelo repite el mensaje del usuario o su propia respuesta anterior, o si el usuario acaba de aportar datos y aún faltan campos, se realiza una segunda llamada a Ollama con `NATURAL_PROMPT` (sin `format`). Si esa respuesta también es repetitiva, se usa la frase determinista de `pedir_dato()`.
+9. **Guardado:** si `nombre`, `subcategoria`, `ubicacion`, `urgencia` y `descripcion` están completos, y la subcategoría pertenece al catálogo, `guardar_reporte()` busca o crea el ciudadano por correo/teléfono y crea el reporte en una sola transacción. El reporte nace con `estado = 'pendiente'` y `funcionario_id = NULL`.
+10. **Respuesta:** se devuelve `respuesta`, el estado actualizado `datos`, la bandera `guardado`, el `reporte_id` y el tiempo total `seconds`.
 
 ### C. Máquina de Estados Lógica
 
 ```
                     ┌──────────────────────────────┐
-                    │ Faltan datos (nombre,        │
-                    │ apellido o cédula)           │
+                    │ Faltan datos obligatorios    │
+                    │ (nombre, subcategoría,       │
+                    │ ubicación, urgencia,         │
+                    │ descripción)                 │
                     └──────────────┬───────────────┘
                                    │ usuario aporta datos
                                    ▼
@@ -141,21 +145,26 @@ GANESHA/
                     │ Datos incompletos            │
                     │ → se piden los faltantes     │
                     └──────────────┬───────────────┘
-                                   │ los 3 campos válidos
+                                   │ los 5 campos válidos +
+                                   │ subcategoría del catálogo
                                    ▼
                     ┌──────────────────────────────┐
-                    │ INSERT INTO personas         │
+                    │ INSERT ciudadanos (si falta) │
+                    │ INSERT reportes              │
                     └──────────────┬───────────────┘
                           ┌────────┴────────┐
                           │                 │
-                    éxito │                 │ cédula duplicada
+                    éxito │                 │ error DB
                           ▼                 ▼
-              ┌───────────────────┐  ┌──────────────────────────┐
-              │ "Datos guardados" │  │ "Esa cédula ya está      │
-              │ guardado = true   │  │ registrada"              │
-              │ datos → null      │  │ guardado = false         │
-              └───────────────────┘  └──────────────────────────┘
+              ┌────────────────────┐  ┌──────────────────────────┐
+              │ "Reporte registrado"│  │ 500 / 503 con detalle   │
+              │ guardado = true    │  │ guardado = false        │
+              │ datos → null       │  │ datos se conservan      │
+              └────────────────────┘  └──────────────────────────┘
 ```
+
+> [!NOTE]
+> El chat no escribe en `historial_estados`: esa tabla exige `funcionario_id NOT NULL` y registra cambios de estado realizados por funcionarios. El alta del reporte queda implícita en `reportes.creado_en`.
 
 ---
 
@@ -167,34 +176,46 @@ GANESHA/
 
 | Constante | Valor | Descripción |
 |-----------|-------|-------------|
-| `BASE_DIR` | Directorio de `main.py` | Base para resolver `.env`, `ganesha/` y `admisha/` |
-| `OLLAMA_URL` | `http://localhost:11434/api/chat` | Endpoint de chat de Ollama |
+| `BASE_DIR` | Directorio de `main.py` | Base para resolver `.env` y `ganesha/` |
+| `OLLAMA_URL` | `http://127.0.0.1:11434/api/chat` | Endpoint de chat de Ollama (IPv4 para evitar problemas con `::1`) |
 | `GANESHA_DIR` | `BASE_DIR / "ganesha"` | Carpeta del frontend ciudadano |
 | `DB_CONFIG` | host `localhost`, puerto `5432`, db `ganesha`, user `postgres`, password desde `.env`, `connect_timeout` 5 s | Configuración de PostgreSQL |
-| `SYSTEM_PROMPT` | Prompt de extracción | Instruye a extraer solo datos explícitos, no inventar, responder en español y no repetir |
+| `SYSTEM_PROMPT` | Prompt de extracción | Instruye a clasificar el problema con el catálogo, no inventar datos, pedir los faltantes y responder en español |
 | `NATURAL_PROMPT` | Prompt conversacional | Instruye una respuesta natural, breve y amable para la segunda llamada |
-| `FORMAT` | JSON Schema | Contrato de salida estructurada de Ollama |
+| `FORMAT` | JSON Schema | Contrato de salida estructurada de Ollama con 11 campos |
+| `CAMPOS` | Tupla | Nombres de los campos del reporte que se acumulan en el estado |
 
 #### Modelos Pydantic
 
 | Modelo | Campos | Uso |
 |--------|--------|-----|
 | `Message` | `role: str`, `content: str` | Mensajes del historial enviados por el frontend |
-| `Datos` | `nombre`, `apellido`, `cedula` (`str \| None`) | Estado acumulado de la persona |
+| `Datos` | `nombre`, `telefono`, `correo`, `categoria`, `subcategoria`, `ubicacion`, `urgencia`, `descripcion` (`str \| None`), `latitud`, `longitud` (`float \| None`) | Estado acumulado del reporte |
 | `ChatRequest` | `model` (default `qwen2.5:3b`), `messages: list[Message]`, `datos: Datos` | Cuerpo de `POST /chat` |
 
 #### Funciones auxiliares
 
 | Función | Propósito |
 |---------|-----------|
-| `texto_limpio(valor)` | Devuelve el texto sin espacios o `None` si está vacío o no es cadena |
-| `cedula_valida(valor)` | Quita espacios y guiones; devuelve la cédula solo si cumple `^[0-9]{10}$` |
-| `pedir_dato(datos)` | Genera una frase natural y determinista pidiendo los campos faltantes |
-| `normalizar_texto(texto)` | Pasa a minúsculas, elimina tildes, signos y espacios redundantes para comparar textos |
-| `mensajes_persona_actual(messages)` | Descarta la conversación anterior al último `"Datos guardados"` |
+| `texto_limpio(valor)` | Devuelve el texto sin espacios o `None` si está vacío |
+| `texto_limitado(valor, maximo)` | Limpia y recorta un texto al máximo de su columna |
+| `telefono_valido(valor)` | Exige entre 7 y 15 dígitos y limita el texto a 20 caracteres |
+| `correo_valido(valor)` | Valida un correo con una expresión regular básica y lo pasa a minúsculas |
+| `normalizar_texto(texto)` | Pasa a minúsculas, elimina tildes, signos y espacios redundantes |
+| `urgencia_valida(valor)` | Normaliza `baja`, `media` o `alta` (y variantes `bajo`, `medio`, `alto`) |
+| `coordenada(valor, limite)` | Convierte latitud/longitud a número y valida su rango |
+| `datos_vacios()` | Devuelve el estado inicial con todos los campos en `None` |
+| `cargar_catalogo()` | Consulta categorías y subcategorías con sus descripciones y genera el texto para el prompt |
+| `resolver_subcategoria(catalogo, categoria, subcategoria)` | Devuelve la categoría, el nombre canónico y el `id` de la subcategoría |
+| `resolver_categoria(catalogo, categoria)` | Devuelve el nombre canónico de una categoría |
+| `combinar_categoria(catalogo, previos, extraido)` | Combina la categoría/subcategoría nueva con la previa sin perder datos válidos |
+| `normalizar_previos(datos, catalogo)` | Valida y resuelve el estado que envía el frontend |
+| `campos_faltantes(datos)` | Lista las etiquetas de los datos obligatorios que faltan |
+| `pedir_dato(datos)` | Genera una frase natural y determinista pidiendo los faltantes |
+| `mensajes_persona_actual(messages)` | Descarta la conversación anterior al último `"Reporte registrado"` |
 | `es_repeticion(respuesta, messages)` | Detecta si la respuesta copia al último usuario o repite la última respuesta del asistente |
 | `generar_respuesta_natural(model, messages, datos)` | Segunda llamada a Ollama sin salida estructurada; devuelve `None` si falla |
-| `guardar_persona(nombre, apellido, cedula)` | `INSERT` parametrizado en la tabla heredada `personas` con commit explícito; pendiente de migrar al nuevo esquema |
+| `guardar_reporte(datos, subcategoria_id)` | Busca o crea el ciudadano y crea el reporte en una transacción; devuelve el `reporte_id` |
 
 #### Endpoints
 
@@ -202,12 +223,12 @@ GANESHA/
 |--------|------|-------------|-----------|
 | `GET` | `/` | Sirve `ganesha/index.html` | HTML |
 | `GET` | `/style.css`, `/script.js` | Archivos del frontend ciudadano | CSS / JS |
-| `POST` | `/chat` | Extrae, valida y guarda los datos de la persona | JSON |
+| `POST` | `/chat` | Carga el catálogo, extrae los datos, los valida y crea el reporte | JSON |
 | `GET` | `/docs` | Swagger UI automática de FastAPI | HTML |
 | `GET` | `/redoc` | ReDoc automática de FastAPI | HTML |
 
 > [!NOTE]
-> El frontend ciudadano se sirve con `StaticFiles` desde `ganesha/`. El chat sigue esperando la tabla heredada `personas`; el panel administrativo es independiente y ya usa el esquema nuevo.
+> El frontend ciudadano se sirve con `StaticFiles` desde `ganesha/`. El chat ya usa el esquema vigente: `ciudadanos` y `reportes`. El panel administrativo (`admin.py`, puerto 8001) es independiente y consulta las mismas tablas.
 
 ---
 
@@ -219,13 +240,20 @@ GANESHA/
 {
   "model": "qwen2.5:3b",
   "messages": [
-    { "role": "assistant", "content": "Hola. Para registrarte, dime tu nombre, apellido y cédula." },
-    { "role": "user", "content": "Me llamo Ana Pérez, mi cédula es 1234567890" }
+    { "role": "assistant", "content": "Hola. Soy GANESHA. Cuéntame qué problema quieres reportar." },
+    { "role": "user", "content": "Hay un bache en la Av. Daniel León Borja. Me llamo Ana Pérez y mi teléfono es 0991234567." }
   ],
   "datos": {
     "nombre": null,
-    "apellido": null,
-    "cedula": null
+    "telefono": null,
+    "correo": null,
+    "categoria": null,
+    "subcategoria": null,
+    "ubicacion": null,
+    "urgencia": null,
+    "descripcion": null,
+    "latitud": null,
+    "longitud": null
   }
 }
 ```
@@ -234,28 +262,52 @@ GANESHA/
 |-------|------|-------------|-------------|
 | `model` | TEXT | No | Modelo de Ollama; por defecto `qwen2.5:3b` |
 | `messages` | ARRAY | Sí | Historial completo de la conversación (`role` + `content`) |
-| `datos` | OBJECT | No | Estado acumulado; por defecto los tres campos en `null` |
+| `datos` | OBJECT | No | Estado acumulado del reporte; por defecto todos los campos en `null` |
+
+Los campos de `datos` son:
+
+| Campo | Tipo | Obligatorio para guardar | Descripción |
+|-------|------|--------------------------|-------------|
+| `nombre` | TEXT | Sí | Nombre del ciudadano |
+| `telefono` | TEXT | No | Teléfono de contacto |
+| `correo` | TEXT | No | Correo de contacto |
+| `categoria` | TEXT | Derivada | Categoría canónica resuelta desde el catálogo |
+| `subcategoria` | TEXT | Sí | Subcategoría canónica del catálogo |
+| `ubicacion` | TEXT | Sí | Dirección o referencia del lugar |
+| `urgencia` | TEXT | Sí | `baja`, `media` o `alta` |
+| `descripcion` | TEXT | Sí | Detalle del problema |
+| `latitud` | REAL | No | Coordenada entre -90 y 90 |
+| `longitud` | REAL | No | Coordenada entre -180 y 180 |
 
 ### B. Cuerpo de la respuesta exitosa
 
 ```json
 {
-  "respuesta": "Datos guardados",
+  "respuesta": "Reporte registrado",
   "datos": {
     "nombre": null,
-    "apellido": null,
-    "cedula": null
+    "telefono": null,
+    "correo": null,
+    "categoria": null,
+    "subcategoria": null,
+    "ubicacion": null,
+    "urgencia": null,
+    "descripcion": null,
+    "latitud": null,
+    "longitud": null
   },
   "guardado": true,
-  "seconds": 4.87
+  "reporte_id": 18,
+  "seconds": 18.01
 }
 ```
 
 | Campo | Tipo | Descripción |
 |-------|------|-------------|
 | `respuesta` | TEXT | Mensaje que se muestra en la burbuja del asistente |
-| `datos` | OBJECT | Estado actualizado de la persona; tras guardar vuelve a `null` |
-| `guardado` | BOOLEAN | `true` solo si se insertó una fila en PostgreSQL |
+| `datos` | OBJECT | Estado actualizado del reporte; tras guardar vuelve a `null` |
+| `guardado` | BOOLEAN | `true` solo si se insertó una fila en `reportes` |
+| `reporte_id` | INTEGER \| NULL | `id` del reporte creado; `null` si aún no se guardó |
 | `seconds` | REAL | Tiempo total del endpoint en segundos (incluye IA y base de datos) |
 
 ### C. Errores
@@ -266,23 +318,22 @@ GANESHA/
 | `504` | Ollama supera los 120 segundos | `Ollama tardó más de 120 segundos` |
 | `502` | Ollama responde con error HTTP (p. ej., modelo no descargado) | Mensaje devuelto por Ollama |
 | `502` | Ollama devuelve contenido que no es un objeto JSON válido | `Ollama devolvió una respuesta inválida` |
-| `503` | No se puede conectar con PostgreSQL | `No se pudo conectar con PostgreSQL` |
-| `500` | Error genérico de PostgreSQL al guardar | `Error al guardar en PostgreSQL` |
+| `503` | No se puede conectar con PostgreSQL al leer el catálogo o guardar | `No se pudo conectar con PostgreSQL` |
+| `500` | Error al leer el catálogo de categorías | `Error al leer el catálogo de reportes` |
+| `500` | Error al insertar el ciudadano o el reporte | `Error al guardar el reporte en PostgreSQL` |
+| `503` | La tabla `categorias` está vacía | `El catálogo de categorías está vacío` |
 
 > [!IMPORTANT]
-> La cédula duplicada **no** es un error HTTP: se captura `psycopg.errors.UniqueViolation` y se responde `200` con `respuesta = "Esa cédula ya está registrada"` y `guardado = false`.
+> Los datos inválidos **no** generan un error HTTP. Si la urgencia, el correo, el teléfono, las coordenadas o la subcategoría no son válidos, se descartan, se conserva el estado previo y el backend responde `200` con una pregunta para completar el reporte (`guardado = false`, `reporte_id = null`).
 >
-> Una cédula con formato inválido tampoco es un error HTTP: se descarta, se mantiene el estado previo y se responde `200` con `"La cédula debe tener 10 dígitos. ¿Me la escribes de nuevo?"`.
-
-> [!WARNING]
-> El flujo de guardado descrito corresponde al código previo a la actualización del esquema. La base `ganesha` ya no contiene `personas`; por tanto, `guardar_persona()` debe migrarse a las tablas de la sección 6 antes de que el chat vuelva a guardar registros.
+> Una subcategoría que no pertenece al catálogo nunca se guarda: `resolver_subcategoria()` la rechaza y el chat vuelve a pedir una clasificación válida.
 
 ---
 
 ## 6. Esquema de Datos
 
 > [!WARNING]
-> **Esquema vigente en PostgreSQL** (base `ganesha`). La tabla `personas` fue reemplazada por el modelo de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados. El backend del chat todavía referencia `personas`, así que su guardado no funcionará hasta completar la migración; el panel administrativo ya consulta este esquema.
+> **Esquema vigente en PostgreSQL** (base `ganesha`). La tabla `personas` fue reemplazada por el modelo de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados. El backend del chat ya inserta en `ciudadanos` y `reportes`; el panel administrativo consulta este mismo esquema.
 
 ### 6.1 Relaciones
 
@@ -454,33 +505,43 @@ La migración aplicada carga las categorías y subcategorías de referencia (10 
 - `reportes.urgencia` y `reportes.estado` tienen `CHECK`; `historial_estados.estado_nuevo` no lo tiene actualmente.
 - `password_hash` debe almacenar un hash, nunca una contraseña en texto plano.
 - Las claves foráneas no tienen índices explícitos; conviene añadirlos para consultas por ciudadano, reporte o funcionario.
-- El nuevo modelo no incluye `apellido` ni `cedula`, campos que captura el chat actual, y `reportes` exige `subcategoria_id`, `ubicacion`, `urgencia` y `descripcion`. La migración del backend debe definir el mapeo funcional.
-- `personas` ya no existe en la base actual; el chat no puede guardar hasta que `guardar_persona()` se migre al nuevo esquema.
+- El chat captura `nombre`, `telefono`/`correo`, `subcategoria`, `ubicacion`, `urgencia` y `descripcion`; no usa `apellido` ni `cedula`.
+- `personas` ya no existe. El backend del chat ya inserta en `ciudadanos` y `reportes`; `funcionario_id` queda en `NULL` hasta que un funcionario atienda el reporte.
 
 ---
 
 ## 7. Frontend ciudadano (`ganesha/`)
 
-El chat actual se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/script.js`. Se sirve en el puerto 8000 mediante `main.py`.
+El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/script.js`. Se sirve en el puerto 8000 mediante `main.py`.
 
 ### A. Estado en memoria
 
 | Variable | Tipo | Descripción |
 |----------|------|-------------|
 | `history` | ARRAY | Historial de mensajes enviado completo en cada petición; inicia con el saludo del asistente |
-| `datos` | OBJECT | Datos acumulados de la persona en curso |
+| `datos` | OBJECT | Datos acumulados del reporte en curso (10 campos) |
 | `busy` | BOOLEAN | Bloquea envío, limpieza y cambio de modelo mientras hay una petición en vuelo |
 | `avisoTimer` | TIMER | Controla la desaparición del aviso de éxito a los 3 segundos |
 
+`datosVacios()` devuelve el estado inicial:
+
+```js
+{
+  nombre: null, telefono: null, correo: null,
+  categoria: null, subcategoria: null, ubicacion: null,
+  urgencia: null, descripcion: null, latitud: null, longitud: null
+}
+```
+
 ### B. Comportamiento
 
-1. **Saludo inicial:** `SALUDO = "Hola. Para registrarte, dime tu nombre, apellido y cédula."` se pinta como primera burbuja y primer mensaje del historial.
+1. **Saludo inicial:** `SALUDO = "Hola. Soy GANESHA. Cuéntame qué problema quieres reportar..."` se pinta como primera burbuja y primer mensaje del historial.
 2. **Envío:** al enviar, se añade el mensaje del usuario a `history`, se pinta su burbuja y aparece una burbuja temporal `"Pensando..."`.
 3. **Petición:** `fetch("/chat")` envía `{ model, messages, datos }`.
-4. **Éxito:** actualiza `datos` con la respuesta, reemplaza la burbuja temporal por la respuesta real y muestra debajo `modelo · N s`. Si `guardado` es `true`, aparece el aviso `✓ Datos guardados` durante 3 segundos.
+4. **Éxito:** actualiza `datos` con la respuesta, reemplaza la burbuja temporal por la respuesta real y muestra debajo `modelo · N s`. Si `guardado` es `true`, aparece el aviso `✓ Reporte #N registrado` durante 3 segundos.
 5. **Error:** elimina la burbuja temporal y la del usuario, revierte `history`, devuelve el texto al input y pinta una burbuja roja con el mensaje de error. Un `TypeError` se traduce como `"No se pudo conectar con el servidor"`.
 6. **Limpiar chat:** reinicia `history`, `datos`, el área de mensajes y el aviso; vuelve a pintar el saludo inicial.
-7. **Panel de estado:** muestra `Nombre: — | Apellido: — | Cédula: —` con los valores acumulados en tiempo real.
+7. **Panel de estado:** muestra nombre y contacto, categoría/subcategoría, urgencia/ubicación y descripción con los valores acumulados en tiempo real.
 
 ### C. Detalles de interfaz
 
@@ -489,33 +550,33 @@ El chat actual se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesh
 | Selector de modelo | Opciones `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b`; se deshabilita durante la petición |
 | Botón `Enviar` | Se deshabilita mientras `busy` es `true` |
 | Botón `Limpiar chat` | Reinicia la conversación y el estado |
+| Panel de datos | Usa `white-space: pre-line` para mostrar varias líneas |
 | Burbujas | `textContent` en lugar de `innerHTML` para evitar inyección de HTML |
 | Responsive | Ancho máximo de 860 px y adaptación a móviles por debajo de 600 px |
 | Accesibilidad | `aria-live="polite"` en mensajes y avisos, `aria-label` en el selector |
 
 > [!NOTE]
-> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial y los datos en curso. La persistencia real está en PostgreSQL; con el esquema vigente (sección 6), el guardado del chat queda pendiente de migración porque `personas` ya no existe. El panel administrativo del puerto 8001 no depende de esta tabla.
+> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial y los datos en curso. La persistencia real está en PostgreSQL: `ciudadanos` y `reportes`. El panel administrativo del puerto 8001 consulta las mismas tablas.
 
 ---
 
 ## 8. Reglas de Negocio y Heurísticas
 
-> [!NOTE]
-> Las reglas siguientes describen el flujo actual del chat, que todavía usa la tabla heredada `personas`. El esquema vigente (sección 6) es el nuevo modelo de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial; la integración del backend está pendiente.
-
-1. **La IA extrae; el backend decide:** Ollama solo propone `nombre`, `apellido`, `cedula` y `respuesta`. Las validaciones, la combinación de estado y la inserción en PostgreSQL las realiza siempre `main.py`.
-2. **Cédula de 10 dígitos:** `cedula_valida()` elimina espacios y guiones y exige exactamente 10 dígitos. Una cédula inválida nunca se guarda ni sustituye a una válida.
-3. **Nunca borrar datos con `null`:** la combinación usa `valor_nuevo or valor_previo`, de modo que una extracción incompleta no elimina información ya capturada.
-4. **Anti-repetición:** `es_repeticion()` compara la respuesta normalizada (sin tildes, signos ni mayúsculas) contra el último mensaje del usuario y la última respuesta del asistente. Si coincide, se considera eco.
-5. **Segunda llamada conversacional:** si hubo repetición o el usuario acaba de aportar datos y aún faltan campos, se pide una respuesta natural sin JSON. Si también repite, se usa `pedir_dato()` como fallback determinista.
-6. **Reinicio tras guardar:** al insertar correctamente, el backend responde `"Datos guardados"`, marca `guardado = true` y devuelve `datos` con los tres campos en `null`. El frontend refleja ese reinicio y el siguiente turno empieza una persona nueva.
-7. **Aislamiento por persona:** el string exacto `"Datos guardados"` actúa como marcador de corte. `mensajes_persona_actual()` ignora todo lo anterior a ese mensaje para que la IA no mezcle personas.
-8. **Determinismo:** ambas llamadas a Ollama usan `temperature: 0` para reducir variabilidad en la extracción y en las respuestas.
-9. **Salida estructurada:** `FORMAT` obliga al modelo a devolver un objeto con `nombre`, `apellido`, `cedula` y `respuesta`; los tres primeros admiten `null`.
-10. **Persistencia parametrizada:** `guardar_persona()` usa `%s` y `commit()` explícito; `psycopg.connect` se cierra con el context manager.
-
-> [!WARNING]
-> **Cédula duplicada persistente:** cuando PostgreSQL rechaza una cédula repetida, el estado `datos` **no se reinicia**. Si el usuario envía otro mensaje sin corregir la cédula, el backend vuelve a intentar el `INSERT` y responde de nuevo `"Esa cédula ya está registrada"`. Para registrarse, el usuario debe cambiar la cédula o usar `Limpiar chat`.
+1. **La IA extrae; el backend decide:** Ollama propone `nombre`, `telefono`, `correo`, `categoria`, `subcategoria`, `ubicacion`, `urgencia`, `descripcion`, `latitud`, `longitud` y `respuesta`. Las validaciones, la resolución contra el catálogo y la inserción en PostgreSQL las realiza siempre `main.py`.
+2. **Catálogo obligatorio:** la subcategoría debe existir en `subcategorias` y pertenecer a su categoría. `resolver_subcategoria()` normaliza tildes y mayúsculas, y rechaza cualquier valor que no esté en el catálogo. Sin subcategoría válida no se guarda el reporte.
+3. **Datos obligatorios:** `nombre`, `subcategoria`, `ubicacion`, `urgencia` y `descripcion`. El teléfono y el correo son opcionales; el chat puede pedirlos, pero no bloquean el registro.
+4. **Urgencia controlada:** `urgencia_valida()` acepta `baja`, `media` o `alta` (y variantes `bajo`, `medio`, `alto`). Cualquier otro valor se descarta.
+5. **Coordenadas opcionales:** `coordenada()` valida latitud entre -90 y 90 y longitud entre -180 y 180. Si falta una de las dos o está fuera de rango, se descartan ambas y se conservan las previas.
+6. **Nunca borrar datos con `null`:** la combinación usa `valor_nuevo or valor_previo`, de modo que una extracción incompleta no elimina información ya capturada.
+7. **Anti-repetición:** `es_repeticion()` compara la respuesta normalizada (sin tildes, signos ni mayúsculas) contra el último mensaje del usuario y la última respuesta del asistente. Si coincide, se considera eco.
+8. **Segunda llamada conversacional:** si hubo repetición o el usuario acaba de aportar datos y aún faltan campos, se pide una respuesta natural sin JSON. Si también repite, se usa `pedir_dato()` como fallback determinista.
+9. **Reinicio tras guardar:** al insertar correctamente, el backend responde `"Reporte registrado"`, marca `guardado = true`, devuelve `reporte_id` y reinicia `datos` a `null`. El frontend refleja ese reinicio y el siguiente turno empieza un reporte nuevo.
+10. **Aislamiento por reporte:** el string exacto `"Reporte registrado"` actúa como marcador de corte. `mensajes_persona_actual()` ignora todo lo anterior a ese mensaje para que la IA no mezcle reportes.
+11. **Determinismo:** ambas llamadas a Ollama usan `temperature: 0` para reducir variabilidad en la extracción y en las respuestas.
+12. **Salida estructurada:** `FORMAT` obliga al modelo a devolver un objeto con los 10 campos del reporte y `respuesta`; los campos de datos admiten `null`.
+13. **Persistencia transaccional:** `guardar_reporte()` busca un ciudadano por correo o teléfono; si no existe, lo crea; luego inserta el reporte. Todo ocurre dentro de `conn.transaction()` y con parámetros `%s`.
+14. **Sin historial en el alta:** el chat no escribe en `historial_estados` porque `funcionario_id` es `NOT NULL`. El reporte nace con `estado = 'pendiente'`, `funcionario_id = NULL` y `creado_en = NOW()`.
+15. **Reutilización de ciudadanos:** si ya existe un ciudadano con el mismo correo (sin distinguir mayúsculas) o el mismo teléfono, se reutiliza su `id` en lugar de crear un duplicado.
 
 ---
 
@@ -527,7 +588,7 @@ El chat actual se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesh
 |-----------|----------------|
 | Python | 3.10 o superior (el código usa `str \| None` y `list[...]`) |
 | PostgreSQL | 13 o superior, con una base de datos llamada `ganesha` |
-| Ollama | 0.5 o superior, instalado y en ejecución en `http://localhost:11434` |
+| Ollama | 0.5 o superior, instalado y en ejecución en `http://127.0.0.1:11434` |
 | Modelo | `qwen2.5:3b` descargado (**obligatorio**); los demás modelos del selector son opcionales |
 
 ### B. Preparación del entorno
@@ -614,8 +675,8 @@ CREATE TABLE historial_estados (
 > [!TIP]
 > El DDL completo está versionado en `db/schema.sql`. Para pruebas del geoportal, `db/seed_test.sql` carga 3 funcionarios, 8 ciudadanos y 15 reportes con coordenadas. Ese archivo es solo para desarrollo y asume una base recién creada.
 
-> [!WARNING]
-> Este es el esquema vigente. El backend del chat todavía ejecuta `INSERT INTO personas`; para que el chat guarde, primero hay que migrar `guardar_persona()` al nuevo modelo (ver sección 6). El panel administrativo ya consulta este esquema.
+> [!IMPORTANT]
+> Este es el esquema vigente. El backend del chat ya fue migrado: `guardar_reporte()` inserta en `ciudadanos` y `reportes`. El panel administrativo consulta las mismas tablas.
 
 Crear el archivo `.env` en la raíz del proyecto:
 
@@ -718,20 +779,20 @@ http://127.0.0.1:8001/docs
 ### F. Uso del chat
 
 1. Elegir el modelo en el selector superior (debe existir en `ollama list`).
-2. Escribir un mensaje con el nombre, apellido y cédula, por ejemplo: `Me llamo Ana Pérez y mi cédula es 1234567890`.
-3. El panel inferior muestra los datos que se van capturando.
-4. Cuando los tres datos sean válidos y el backend esté migrado al esquema vigente, aparecerá `✓ Datos guardados` y el formulario quedará listo para una nueva persona.
+2. Describir el problema: qué pasa, dónde ocurre, qué tan urgente es y el nombre de contacto. Ejemplo: `Hay un bache grande en la Av. Daniel León Borja frente al Terminal. Es peligroso para los carros. Me llamo Ana Pérez y mi teléfono es 0991234567.`
+3. El panel inferior muestra los datos que se van capturando: nombre/contacto, categoría/subcategoría, urgencia/ubicación y descripción.
+4. Cuando los datos obligatorios estén completos y la subcategoría sea válida, el backend crea el ciudadano (si hace falta) y el reporte. Aparecerá `✓ Reporte #N registrado` y el formulario quedará listo para un nuevo reporte.
 5. Usar `Limpiar chat` para reiniciar manualmente la conversación y el estado.
 
 > [!NOTE]
-> El guardado del chat requiere completar la migración al esquema vigente (sección 6). Mientras tanto, la conversación funciona, pero el `INSERT` fallará porque `personas` ya no existe.
+> El modelo puede pedir aclaraciones si no alcanza a clasificar el problema. Si Ollama no está corriendo, el backend responde `503`; si PostgreSQL no está disponible, también. La creación del reporte no depende de que el usuario dé teléfono o correo.
 
 ### G. Prueba rápida con `curl`
 
 ```bash
 curl -X POST http://127.0.0.1:8000/chat \
   -H "Content-Type: application/json" \
-  -d "{\"model\":\"qwen2.5:3b\",\"messages\":[{\"role\":\"user\",\"content\":\"Me llamo Ana Pérez, cédula 1234567890\"}],\"datos\":{}}"
+  -d "{\"model\":\"qwen2.5:3b\",\"messages\":[{\"role\":\"user\",\"content\":\"Hay un bache grande en la Av. Daniel Leon Borja. Me llamo Ana Perez y mi telefono es 0991234567.\"}],\"datos\":{}}"
 ```
 
 ---
@@ -746,7 +807,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 | `DB_CONFIG["dbname"]` | `main.py` / `admin.py` | `ganesha` | Nombre de la base de datos |
 | `DB_CONFIG["user"]` | `main.py` / `admin.py` | `postgres` | Usuario de PostgreSQL |
 | `DB_CONFIG["connect_timeout"]` | `main.py` / `admin.py` | `5` s | Timeout de conexión a la base de datos |
-| `OLLAMA_URL` | `main.py` | `http://localhost:11434/api/chat` | Endpoint de Ollama |
+| `OLLAMA_URL` | `main.py` | `http://127.0.0.1:11434/api/chat` | Endpoint de Ollama (IPv4) |
 | Timeout de Ollama | `main.py` | `120` s | Timeout de `httpx.AsyncClient` en ambas llamadas |
 | `temperature` | `main.py` | `0` | Determinismo de las respuestas |
 | Modelo por defecto | `main.py` / frontend | `qwen2.5:3b` | Modelo usado si el cliente no envía otro |
@@ -762,22 +823,22 @@ curl -X POST http://127.0.0.1:8000/chat \
 
 1. **Dependencias sin versionar:** `requirements.txt` no fija versiones. Se recomienda anclar versiones (`fastapi==...`, `psycopg[binary]==...`) para reproducibilidad.
 2. **Credenciales parcialmente hardcodeadas:** solo la contraseña se lee de `.env`; host, puerto, base de datos y usuario están en el código. Migrar todo a variables de entorno facilitaría despliegues.
-3. **Sin autenticación ni autorización:** cualquier cliente con acceso a la URL puede enviar mensajes y registrar personas. Es aceptable para uso local, no para exposición pública.
+3. **Sin autenticación ni autorización:** cualquier cliente con acceso a la URL puede enviar mensajes y registrar reportes. Es aceptable para uso local, no para exposición pública.
 4. **Sin CORS configurado:** el frontend se sirve desde el mismo origen que la API. Si se separa el frontend, será necesario añadir `CORSMiddleware`.
 5. **Sin rate limiting:** no hay límite de peticiones; un cliente podría saturar Ollama o PostgreSQL.
 6. **Sin logs ni auditoría:** no se registran peticiones ni errores. Las tablas nuevas sí tienen marcas de tiempo (`creado_en`, `cambiado_en`), pero no existe logging de aplicación ni auditoría de accesos.
-7. **Sin migraciones ni ORM:** el esquema vigente (seis tablas) se creó manualmente. No existe un script de inicialización ni control de versiones del esquema; además, el backend aún apunta a la tabla eliminada `personas`.
-8. **Sin tests automatizados:** las validaciones y el flujo de estados no tienen cobertura. Sería prioritario probar `cedula_valida`, la combinación de datos y los casos de error HTTP.
+7. **Sin migraciones ni ORM:** el esquema se creó manualmente y ahora está versionado en `db/schema.sql`; no hay herramienta de migraciones (Alembic/Flyway) ni ORM.
+8. **Sin tests automatizados:** las validaciones y el flujo de estados no tienen cobertura. Sería prioritario probar `cargar_catalogo`, `resolver_subcategoria`, `guardar_reporte` y los casos de error HTTP. Se realizó una prueba manual de integración con Ollama y PostgreSQL.
 9. **Estado duplicado en el cliente:** `history` y `datos` viven solo en memoria; recargar la página pierde todo. Si se requiere continuidad, habría que persistir el estado o la sesión.
-10. **Marcador de protocolo frágil:** el string exacto `"Datos guardados"` se usa tanto para mostrar el éxito como para cortar el contexto en `mensajes_persona_actual()`. Si se cambia el texto en `main.py`, debe cambiarse también en `ganesha/script.js`; de lo contrario se mezclarán personas.
+10. **Marcador de protocolo frágil:** el string exacto `"Reporte registrado"` se usa tanto para mostrar el éxito como para cortar el contexto en `mensajes_persona_actual()`. Si se cambia el texto en `main.py`, debe cambiarse también en `ganesha/script.js`; de lo contrario se mezclarán reportes.
 11. **Latencia de la segunda llamada:** cuando se activa `generar_respuesta_natural()`, cada turno puede duplicar el tiempo de respuesta. Es una decisión de calidad conversacional, no un bug.
-12. **Duplicado sin reinicio de estado:** ver la advertencia de la sección 8; conviene reiniciar `datos` o marcar la cédula como conflicto para evitar reintentos involuntarios.
-13. **Formato de cédula rígido:** solo se aceptan 10 dígitos. Si el registro debe admitir pasaportes u otros documentos, la regla debe parametrizarse.
-14. **Desalineación esquema-backend:** el chat captura `nombre`, `apellido` y `cedula`, pero el nuevo modelo no tiene `apellido` ni `cedula` en `ciudadanos` y `reportes` exige `subcategoria_id`, `ubicacion`, `urgencia` y `descripcion`. Antes de migrar hay que definir el mapeo funcional.
+12. **Deduplicación limitada de ciudadanos:** se reutiliza un ciudadano si coincide el correo (sin distinguir mayúsculas) o el teléfono; no hay restricciones `UNIQUE` en esas columnas, por lo que dos registros concurrentes o con formatos distintos pueden duplicar personas.
+13. **Validación básica de contacto:** el correo se valida con una expresión regular simple y el teléfono solo exige entre 7 y 15 dígitos. No se normaliza el formato internacional ni se verifica que el contacto exista.
+14. **Dependencia del catálogo:** cada petición carga las 65 filas de categorías/subcategorías. Si el catálogo está vacío, el chat responde `503`; si se agregan o renombran subcategorías, el comportamiento cambia sin caché intermedia.
 15. **Login demo con MD5:** el panel administrativo compara `md5(password)` y guarda la sesión en `localStorage`. Es aceptable para el prototipo, pero no para producción. Migrar a bcrypt/Argon2 y sesión HttpOnly.
 16. **WebSocket por consulta periódica:** el backend del geoportal consulta la base cada 3 segundos. Es simple y detecta inserts directos, pero no escala como LISTEN/NOTIFY ni como eventos push. Es una decisión deliberada del prototipo.
 17. **WebSocket sin autenticación:** `/ws/reportes` no valida sesión; cualquier cliente que conozca la URL puede escuchar los reportes. Es aceptable en local, no en exposición pública.
-18. **Sin creación de reportes desde el admin:** el geoportal solo consulta y muestra. La creación/edición de reportes sigue pendiente para el flujo ciudadano.
+18. **Sin gestión de reportes desde el admin:** el geoportal solo consulta y muestra. No hay endpoints para crear, editar, asignar funcionario o cambiar el estado de un reporte, ni una UI para `historial_estados`.
 
 ---
 

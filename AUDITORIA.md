@@ -3,9 +3,9 @@
 **Fecha de auditoría:** 23 de noviembre de 2026  
 **Alcance:** Esquema PostgreSQL, capa de persistencia y compatibilidad con el backend de chat  
 **Base de datos:** `ganesha`  
-**Estado del esquema:** reemplazo total **ya aplicado** en PostgreSQL (6 tablas, según la documentación vigente y los commits del repositorio)  
-**Estado del backend:** **desalineado**; `main.py` todavía intenta escribir en la tabla eliminada `personas`  
-**Veredicto:** el cambio de base de datos fue correcto y debía ser total, no incremental. La deuda pendiente ya no es el esquema, sino migrar el backend del chat al modelo vigente.
+**Estado del esquema:** reemplazo total **aplicado y verificado** en PostgreSQL (6 tablas)  
+**Estado del backend:** **migrado y probado**; `main.py` crea ciudadanos y reportes contra el esquema vigente  
+**Veredicto:** migración ejecutada. El cambio de base de datos fue total, no incremental, y el chat ya guarda reportes reales. Quedan mejoras de seguridad, índices y gestión de estados desde el panel administrativo.
 
 ---
 
@@ -25,7 +25,7 @@ La base fue **reemplazada por completo**. La tabla `personas` ya no existe. El e
 | `historial_estados` | Trazabilidad de los cambios de estado |
 
 > [!IMPORTANT]
-> El reemplazo de la base está hecho, pero **el proyecto todavía no guarda reportes desde el chat ciudadano**. `main.py` conserva `INSERT INTO personas (cedula, nombre, apellido)`, por lo que PostgreSQL devolverá `UndefinedTable` y el endpoint `/chat` responderá `500 — Error al guardar en PostgreSQL`. El panel administrativo (`admin.py`) sí consulta el esquema nuevo y funciona contra él.
+> El reemplazo está completo y probado. La base contiene las 10 categorías, 55 subcategorías, 3 funcionarios, 8 ciudadanos y 15 reportes de prueba; el chat ciudadano ya crea reportes reales. La prueba de integración con Ollama y PostgreSQL generó el reporte #18, que se verificó y luego se eliminó para dejar el seed en 15 reportes. El panel administrativo (`admin.py`) consulta el mismo esquema y su login funciona con las credenciales de prueba.
 
 ### 1.1 Qué cambió respecto al DDL propuesto inicialmente
 
@@ -242,22 +242,22 @@ La combinación `(categoria_id, nombre)` es única. El mismo nombre puede repeti
 
 ## 5. Impacto en el Código
 
-### 5.1 Backend del chat (`main.py`) — **bloqueante**
+### 5.1 Backend del chat (`main.py`) — **migrado**
 
-| Componente | Estado | Acción requerida |
-|------------|--------|------------------|
-| `guardar_persona()` | **Incompatible** | Reemplazar el `INSERT INTO personas` por inserciones en `ciudadanos`, `reportes` e `historial_estados` |
-| `Datos` (Pydantic) | **Incompatible** | Cambiar `nombre`, `apellido`, `cedula` por los campos del modelo vigente |
-| `FORMAT` | **Incompatible** | Redefinir el JSON Schema que devuelve Ollama |
-| `SYSTEM_PROMPT` / `NATURAL_PROMPT` | **Desalineado** | El objetivo ya no es registrar una persona, sino un ciudadano y su reporte |
-| `cedula_valida()` | **Obsoleto** | Eliminar; no existe cédula en el esquema vigente |
-| `pedir_dato()` | **Desalineado** | Debe pedir subcategoría, ubicación, urgencia y descripción |
-| `POST /chat` | **Incompatible** | Cambiar el flujo de guardado y la respuesta |
-| Captura de `UniqueViolation` | **Revisar** | Ahora aplica a `funcionarios.correo`, no a ciudadanos |
-| `DB_CONFIG` | **Correcto** | Apunta a `ganesha`, la base vigente |
+| Componente | Estado | Resultado |
+|------------|--------|-----------|
+| `guardar_persona()` | **Reemplazado** | `guardar_reporte()` busca/crea el ciudadano e inserta en `reportes` dentro de una transacción |
+| `Datos` (Pydantic) | **Migrado** | 10 campos: nombre, contacto, categoría/subcategoría, ubicación, urgencia, descripción y coordenadas |
+| `FORMAT` | **Migrado** | JSON Schema con los 10 campos del reporte y `respuesta` |
+| `SYSTEM_PROMPT` / `NATURAL_PROMPT` | **Migrados** | El objetivo es registrar un ciudadano y su reporte, usando el catálogo |
+| `cedula_valida()` | **Eliminada** | Reemplazada por validaciones de teléfono, correo, urgencia, coordenadas y catálogo |
+| `pedir_dato()` | **Migrado** | Pide nombre, subcategoría, ubicación, urgencia y descripción |
+| `POST /chat` | **Migrado** | Carga el catálogo, clasifica, valida y guarda; devuelve `reporte_id` |
+| Captura de `UniqueViolation` | **Retirada** | El chat ya no maneja cédulas; `funcionarios.correo` se gestiona en el admin |
+| `DB_CONFIG` | **Correcto** | Apunta a `ganesha`, la base vigente, con el password de `.env` |
 
-> [!CAUTION]
-> `psycopg.errors.UndefinedTable` es subclase de `psycopg.Error` y no está capturada específicamente. El código actual la atraparía en el `except psycopg.Error` y devolvería `500 — Error al guardar en PostgreSQL`, ocultando que la causa es la tabla inexistente.
+> [!NOTE]
+> `cargar_catalogo()` y `guardar_reporte()` se ejecutan con `asyncio.to_thread` para no bloquear el event loop. Los errores de PostgreSQL se traducen a `503` (conexión) o `500` (lectura/escritura) sin filtrar detalles internos.
 
 ### 5.2 Panel administrativo (`admin.py`) — **compatible**
 
@@ -265,28 +265,28 @@ La combinación `(categoria_id, nombre)` es única. El mismo nombre puede repeti
 
 ### 5.3 Frontend ciudadano (`ganesha/`)
 
-| Elemento | Estado | Acción |
-|----------|--------|--------|
-| `SALUDO` | Desalineado | Cambiar el mensaje inicial: ahora se registra un reporte |
-| Objeto `datos` | Incompatible | Reemplazar `{nombre, apellido, cedula}` por el nuevo estado |
-| Panel `datos` | Desalineado | Mostrar subcategoría, ubicación, urgencia y descripción |
-| Aviso `✓ Datos guardados` | Revisar | Cambiar a `✓ Reporte registrado` y actualizar el marcador de corte en el backend |
-| Selector de modelos | Correcto | Se mantiene |
+| Elemento | Estado | Resultado |
+|----------|--------|-----------|
+| `SALUDO` | **Actualizado** | Invita a describir el problema, el lugar, la urgencia y el contacto |
+| Objeto `datos` | **Migrado** | 10 campos con `datosVacios()`; se reinicia tras guardar |
+| Panel `datos` | **Actualizado** | Muestra nombre/contacto, categoría/subcategoría, urgencia/ubicación y descripción |
+| Aviso `✓ Datos guardados` | **Actualizado** | Ahora muestra `✓ Reporte #N registrado` |
+| Selector de modelos | **Correcto** | Se mantiene |
 
 > [!WARNING]
-> El string exacto `"Datos guardados"` es un marcador de protocolo entre el frontend y `mensajes_persona_actual()`. Si se cambia en un solo lado, el backend mezclará conversaciones de ciudadanos distintos.
+> El string exacto `"Reporte registrado"` es un marcador de protocolo entre el frontend y `mensajes_persona_actual()`. Si se cambia en un solo lado, el backend mezclará conversaciones de reportes distintos.
 
 ### 5.4 Motor de IA (Ollama)
 
 - **No se requiere un modelo nuevo por el cambio de base de datos.** `qwen2.5:3b` sigue siendo suficiente para extraer campos estructurados.
 - El nuevo reporte tiene más campos; si la extracción baja de calidad, se puede evaluar `qwen2.5:7b` como mejora opcional.
-- El contrato `FORMAT` debe actualizarse antes de probar; de lo contrario Ollama seguirá devolviendo `{nombre, apellido, cedula, respuesta}`.
+- El contrato `FORMAT` ya fue actualizado y probado: `qwen2.5:3b` clasificó correctamente un bache como `Vías y tránsito / Bache` y el backend guardó el reporte.
 
 ---
 
-## 6. Plan de Migración del Backend (Pendiente)
+## 6. Plan de Migración del Backend (Ejecutado)
 
-La base ya está migrada. Los pasos siguientes son de código, no de esquema.
+La base y el backend ya están migrados. Esta sección se conserva como registro del plan que se siguió y de los pasos de verificación.
 
 ### Fase 1 — Verificar el esquema
 
@@ -371,7 +371,7 @@ Casos mínimos:
 
 | # | Severidad | Hallazgo | Recomendación |
 |---|-----------|----------|---------------|
-| 1 | **Alta** | `main.py` sigue escribiendo en `personas`; el chat no puede guardar | Migrar el backend al esquema vigente (sección 6) |
+| 1 | **Resuelto** | El backend ya inserta en `ciudadanos` y `reportes`; el chat guarda reportes reales | Mantener la prueba de integración y agregar tests automatizados |
 | 2 | **Alta** | `historial_estados.estado_nuevo` no tiene `CHECK` y puede divergir de `reportes.estado` | Agregar `CHECK` con los mismos valores o validar en una transacción |
 | 3 | **Alta** | No existe trigger que garantice que cada cambio de estado genere historial | Insertar reporte + historial en una transacción o crear un trigger |
 | 4 | **Alta** | `funcionarios.password_hash` se compara con `md5()` en el login demo | Migrar a bcrypt/Argon2 y sesiones HttpOnly antes de producción |
@@ -381,7 +381,7 @@ Casos mínimos:
 | 8 | **Media** | No hay índices en claves foráneas, estado ni fecha | Crear índices (sección 7.1) |
 | 9 | **Media** | `TIMESTAMP` sin zona horaria | Evaluar `TIMESTAMPTZ` |
 | 10 | **Media** | `latitud` y `longitud` no validan rangos | Agregar `CHECK` (`-90..90`, `-180..180`) |
-| 11 | **Media** | `reportes.subcategoria_id` es obligatorio y no hay flujo para elegir subcategoría en el chat | Definir el flujo de selección o inferencia |
+| 11 | **Resuelto** | El chat infiere y valida la subcategoría contra el catálogo antes de guardar | Mantener el catálogo actualizado y probar nuevas subcategorías |
 | 12 | **Media** | No hay endpoint para crear/editar reportes desde el admin | Implementar cuando se cierre el flujo ciudadano |
 | 13 | **Baja** | `estado` usa `'en atencion'` sin tilde | Mantener el string exacto o normalizar a `en_atencion` |
 | 14 | **Baja** | `SERIAL` está en desuso frente a `IDENTITY` | Evaluar `GENERATED ALWAYS AS IDENTITY` |
@@ -414,33 +414,36 @@ CREATE INDEX idx_historial_funcionario   ON historial_estados (funcionario_id);
 - [x] Agregar `categorias` y `subcategorias`.
 - [x] Reemplazar `reportes.tipo` por `reportes.subcategoria_id`.
 - [x] Cargar 10 categorías y 55 subcategorías de referencia.
-- [ ] Verificar el estado real con `\dt` y `SELECT COUNT(*)`.
+- [x] Verificar el estado real con `\dt` y `SELECT COUNT(*)` (10/55/8/3/15/14).
+- [x] Cargar los datos de prueba del geoportal (`db/seed_test.sql`).
 - [ ] Crear índices recomendados.
 - [ ] Definir política `ON DELETE`.
 
-### Backend (pendiente)
+### Backend (completado)
 
-- [ ] Eliminar `guardar_persona()` y el `INSERT INTO personas`.
-- [ ] Crear funciones para `ciudadanos`, `reportes` e `historial_estados`.
-- [ ] Actualizar `Datos`, `ChatRequest`, `FORMAT` y prompts.
-- [ ] Reemplazar `cedula_valida()` por validaciones del nuevo modelo.
-- [ ] Actualizar `pedir_dato()`.
-- [ ] Actualizar `POST /chat` y sus errores.
-- [ ] Registrar el alta y los cambios de estado en `historial_estados`.
+- [x] Eliminar `guardar_persona()` y el `INSERT INTO personas`.
+- [x] Crear `cargar_catalogo()` y `guardar_reporte()` para ciudadanos/reportes.
+- [x] Actualizar `Datos`, `ChatRequest`, `FORMAT` y prompts.
+- [x] Reemplazar `cedula_valida()` por validaciones de contacto, urgencia, coordenadas y catálogo.
+- [x] Actualizar `pedir_dato()` y `campos_faltantes()`.
+- [x] Actualizar `POST /chat` y sus errores.
+- [x] Probar la integración real con Ollama y PostgreSQL (reporte #18 verificado y limpiado).
+- [ ] Registrar los cambios de estado en `historial_estados` desde el panel administrativo.
 - [ ] Implementar autenticación real de funcionarios (bcrypt/Argon2).
 - [ ] Proteger `/ws/reportes`.
 
-### Frontend (pendiente)
+### Frontend (completado)
 
-- [ ] Cambiar el saludo y el panel de datos.
-- [ ] Mostrar categoría/subcategoría, ubicación, urgencia y estado.
-- [ ] Actualizar el aviso de éxito y el marcador `"Datos guardados"` en ambos lados.
-- [ ] Probar errores de validación y FK.
+- [x] Cambiar el saludo y el panel de datos.
+- [x] Mostrar categoría/subcategoría, ubicación y urgencia.
+- [x] Actualizar el aviso de éxito y el marcador `"Reporte registrado"` en ambos lados.
+- [x] Probar el flujo completo de creación de reportes.
+- [ ] Mostrar el estado del reporte y el número de reporte en el panel ciudadano.
 
 ### Documentación
 
-- [ ] Actualizar `DOCUMENTACION.md` con el flujo final.
-- [ ] Actualizar esta auditoría con el estado final.
+- [x] Actualizar `DOCUMENTACION.md` con el flujo final.
+- [x] Actualizar esta auditoría con el estado final.
 
 ---
 
@@ -459,6 +462,9 @@ La migración se considera completada cuando:
 9. `DOCUMENTACION.md` refleja el modelo vigente.
 10. El respaldo previo se conserva hasta validar el flujo completo.
 
+> [!NOTE]
+> Cumplidos en la migración actual: 1-6 y 8-9. Pendientes: 7 (el panel administrativo aún no cambia estados ni escribe en `historial_estados`) y 10 (no se generó un respaldo formal de la base; el esquema y el seed están versionados en `db/schema.sql` y `db/seed_test.sql`).
+
 ---
 
 ## 10. Conclusión
@@ -470,7 +476,7 @@ El reemplazo total de la base de datos fue la decisión correcta:
 - El tipo de reporte se normalizó en `categorias` y `subcategorias`.
 - La base vigente tiene seis tablas relacionadas y un seed de catálogos.
 
-**Estado actual:** esquema aplicado; backend del chat pendiente. Mientras `main.py` siga apuntando a `personas`, el chat ciudadano no podrá guardar aunque Ollama esté instalado y funcionando. La siguiente acción no es tocar PostgreSQL, sino migrar `guardar_persona()`, los modelos Pydantic y los prompts al modelo vigente.
+**Estado actual:** esquema aplicado y backend migrado. El chat ciudadano carga el catálogo, clasifica el problema, crea o reutiliza el ciudadano y registra el reporte con `estado = 'pendiente'`. La prueba de integración con `qwen2.5:3b` y PostgreSQL finalizó correctamente (reporte #18, verificado y luego eliminado para conservar el seed de 15 reportes). Las siguientes acciones son de seguridad y gestión: autenticación real, protección del WebSocket, índices y endpoints para que el panel administrativo cambie estados y escriba en `historial_estados`.
 
 ---
 

@@ -1,7 +1,7 @@
 // Historial de la conversación en memoria (se envía completo en cada petición)
     let history = [];
-    // Datos acumulados de la persona en curso
-    let datos = { nombre: null, apellido: null, cedula: null };
+    // Datos acumulados del reporte en curso
+    let datos = datosVacios();
     let busy = false;
     let avisoTimer = null;
 
@@ -14,7 +14,22 @@
     const modelEl = document.getElementById("model");
     const clearBtn = document.getElementById("clear");
 
-    const SALUDO = "Hola. Para registrarte, dime tu nombre, apellido y cédula.";
+    const SALUDO = "Hola. Soy GANESHA. Cuéntame qué problema quieres reportar: qué está pasando, dónde ocurre y qué tan urgente es. También dime tu nombre y, si quieres, un teléfono o correo de contacto.";
+
+    function datosVacios() {
+      return {
+        nombre: null,
+        telefono: null,
+        correo: null,
+        categoria: null,
+        subcategoria: null,
+        ubicacion: null,
+        urgencia: null,
+        descripcion: null,
+        latitud: null,
+        longitud: null
+      };
+    }
 
     // Añade una burbuja al final del área de mensajes
     function addBubble(role, text, meta = null) {
@@ -64,8 +79,14 @@
 
     function actualizarDatos() {
       const mostrar = (valor) => valor || "—";
-      datosEl.textContent =
-        `Nombre: ${mostrar(datos.nombre)} | Apellido: ${mostrar(datos.apellido)} | Cédula: ${mostrar(datos.cedula)}`;
+      const contacto = datos.telefono || datos.correo || "—";
+      const lineas = [
+        `Nombre: ${mostrar(datos.nombre)} | Contacto: ${contacto}`,
+        `Categoría: ${mostrar(datos.categoria)} | Subcategoría: ${mostrar(datos.subcategoria)}`,
+        `Urgencia: ${mostrar(datos.urgencia)} | Ubicación: ${mostrar(datos.ubicacion)}`
+      ];
+      if (datos.descripcion) lineas.push(`Descripción: ${datos.descripcion}`);
+      datosEl.textContent = lineas.join("\n");
     }
 
     function mostrarAviso(texto) {
@@ -84,7 +105,7 @@
     // Estado inicial y también el de "Limpiar chat"
     function iniciarChat() {
       history = [{ role: "assistant", content: SALUDO }];
-      datos = { nombre: null, apellido: null, cedula: null };
+      datos = datosVacios();
       messagesEl.innerHTML = "";
       input.value = "";
       ocultarAviso();
@@ -129,7 +150,9 @@
         thinkingRow.remove();
         addBubble("assistant", data.respuesta, { model, seconds: data.seconds });
 
-        if (data.guardado) mostrarAviso("Datos guardados");
+        if (data.guardado) {
+          mostrarAviso(data.reporte_id ? `Reporte #${data.reporte_id} registrado` : "Reporte registrado");
+        }
       } catch (error) {
         // Si falla, se descarta el mensaje del historial y se devuelve al campo
         thinkingRow.remove();
