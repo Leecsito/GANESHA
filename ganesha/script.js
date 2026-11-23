@@ -13,6 +13,7 @@
     const sendBtn = document.getElementById("send");
     const modelEl = document.getElementById("model");
     const clearBtn = document.getElementById("clear");
+    const geoBtn = document.getElementById("geo");
 
     const SALUDO = "Hola. Soy GANESHA. Cuéntame qué problema quieres reportar: qué está pasando, dónde ocurre y qué tan urgente es. También dime tu nombre y, si quieres, un teléfono o correo de contacto.";
 
@@ -24,6 +25,7 @@
         categoria: null,
         subcategoria: null,
         ubicacion: null,
+        riesgo: null,
         urgencia: null,
         descripcion: null,
         latitud: null,
@@ -75,6 +77,7 @@
       sendBtn.disabled = value;
       clearBtn.disabled = value;
       modelEl.disabled = value;
+      geoBtn.disabled = value;
     }
 
     function actualizarDatos() {
@@ -86,6 +89,9 @@
         `Urgencia: ${mostrar(datos.urgencia)} | Ubicación: ${mostrar(datos.ubicacion)}`
       ];
       if (datos.descripcion) lineas.push(`Descripción: ${datos.descripcion}`);
+      if (datos.latitud != null && datos.longitud != null) {
+        lineas.push(`Ubicación GPS: ${datos.latitud}, ${datos.longitud}`);
+      }
       datosEl.textContent = lineas.join("\n");
     }
 
@@ -100,6 +106,29 @@
       clearTimeout(avisoTimer);
       avisoEl.classList.remove("visible");
       avisoEl.textContent = "";
+    }
+
+    function usarUbicacion() {
+      if (!navigator.geolocation) {
+        mostrarAviso("Tu navegador no permite obtener la ubicación");
+        return;
+      }
+
+      geoBtn.disabled = true;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          datos.latitud = Number(pos.coords.latitude.toFixed(6));
+          datos.longitud = Number(pos.coords.longitude.toFixed(6));
+          geoBtn.disabled = false;
+          actualizarDatos();
+          mostrarAviso("Ubicación adjunta al reporte");
+        },
+        () => {
+          geoBtn.disabled = false;
+          mostrarAviso("No se pudo obtener la ubicación");
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
     }
 
     // Estado inicial y también el de "Limpiar chat"
@@ -169,6 +198,8 @@
         input.focus();
       }
     });
+
+    geoBtn.addEventListener("click", usarUbicacion);
 
     clearBtn.addEventListener("click", () => {
       iniciarChat();

@@ -64,6 +64,13 @@
       cursor: not-allowed;
     }
 
+    #geo {
+      padding: 12px 14px;
+      font-size: 16px;
+    }
+
+    #geo:hover:not(:disabled) { border-color: var(--accent); }
+
     #send {
       padding: 12px 18px;
       border-color: var(--accent);

@@ -1,6 +1,6 @@
 # GANESHA — Documentación Técnica
 
-**Tipo:** Aplicación web con frontend ciudadano, panel administrativo con geoportal en tiempo real y esquema PostgreSQL para categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados  
+**Tipo:** Aplicación web con frontend ciudadano, panel administrativo con geoportal en tiempo real, cálculo de urgencia por subcategoría y geocodificación de direcciones, sobre PostgreSQL para categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados  
 **Backend:** FastAPI (Python)  
 **Frontend:** HTML, CSS y JavaScript estático organizado por componentes (sin frameworks; Leaflet para el mapa)  
 **Motor de IA:** Ollama con modelos locales y salida estructurada JSON  
@@ -100,7 +100,7 @@ GANESHA/
 │  3. Normaliza y valida el estado recibido                          │
 │  4. Construye el prompt con el catálogo y los datos ya recogidos   │
 │  5. Llama a Ollama con salida estructurada (`format`)              │
-│  6. Resuelve categoría/subcategoría, urgencia y coordenadas        │
+│  6. Resuelve categoría/subcategoría, riesgo, urgencia y coordenadas│
 │  7. Detecta repeticiones y pide una segunda respuesta si aplica    │
 │  8. Si los datos obligatorios están completos → INSERT             │
 │     ciudadano + reporte en una transacción                         │
@@ -119,15 +119,15 @@ GANESHA/
 
 ### B. Flujo de una Petición (`POST /chat`)
 
-1. **Entrada:** el frontend envía el historial completo de mensajes y el estado acumulado `datos` (`nombre`, `telefono`, `correo`, `categoria`, `subcategoria`, `ubicacion`, `urgencia`, `descripcion`, `latitud`, `longitud`).
+1. **Entrada:** el frontend envía el historial completo de mensajes y el estado acumulado `datos` (`nombre`, `telefono`, `correo`, `categoria`, `subcategoria`, `ubicacion`, `riesgo`, `urgencia`, `descripcion`, `latitud`, `longitud`).
 2. **Catálogo:** `cargar_catalogo()` consulta `categorias` y `subcategorias` con sus descripciones y construye el texto que se inyecta en el prompt. Si PostgreSQL no responde, se devuelve `503`.
 3. **Aislamiento del reporte:** `mensajes_persona_actual()` busca el último mensaje del asistente cuyo contenido sea exactamente `"Reporte registrado"` y descarta todo lo anterior. Así, tras un registro, el nuevo reporte empieza con el contexto limpio aunque el chat visible conserve el historial.
-4. **Normalización del estado previo:** `texto_limitado()`, `telefono_valido()`, `correo_valido()`, `urgencia_valida()` y `coordenada()` validan y normalizan los campos; `normalizar_previos()` resuelve categoría/subcategoría contra el catálogo.
+4. **Normalización del estado previo:** `texto_limitado()`, `telefono_valido()`, `correo_valido()`, `riesgo_valido()` y `coordenada()` validan y normalizan los campos; `normalizar_previos()` resuelve categoría/subcategoría contra el catálogo y calcula la urgencia.
 5. **Primera llamada a Ollama:** se envía el `SYSTEM_PROMPT` junto con el catálogo, el JSON de datos ya recogidos, `format=FORMAT`, `stream=false` y `temperature=0`.
-6. **Validación de la extracción:** si Ollama devuelve un JSON inválido o no es un objeto, se responde `502`. Los valores inválidos (urgencia, correo, teléfono, coordenadas, categoría/subcategoría) se descartan y se piden de nuevo.
+6. **Validación de la extracción:** si Ollama devuelve un JSON inválido o no es un objeto, se responde `502`. Los valores inválidos (riesgo, correo, teléfono, coordenadas, categoría/subcategoría) se descartan y se piden de nuevo.
 7. **Combinación de datos:** los valores nuevos solo sustituyen a los previos si son válidos; un `null` del modelo nunca borra un dato ya recogido.
 8. **Respuesta conversacional opcional:** si el modelo repite el mensaje del usuario o su propia respuesta anterior, o si el usuario acaba de aportar datos y aún faltan campos, se realiza una segunda llamada a Ollama con `NATURAL_PROMPT` (sin `format`). Si esa respuesta también es repetitiva, se usa la frase determinista de `pedir_dato()`.
-9. **Guardado:** si `nombre`, `subcategoria`, `ubicacion`, `urgencia` y `descripcion` están completos, y la subcategoría pertenece al catálogo, `guardar_reporte()` busca o crea el ciudadano por correo/teléfono y crea el reporte en una sola transacción. El reporte nace con `estado = 'pendiente'` y `funcionario_id = NULL`.
+9. **Ubicación y guardado:** si faltan coordenadas, `geocodificar()` busca la dirección en OpenStreetMap dentro de Riobamba; si no la encuentra, pide una referencia más específica y no guarda. Si la ubicación es válida, `guardar_reporte()` busca o crea el ciudadano por correo/teléfono y crea el reporte en una sola transacción. El reporte nace con `estado = 'pendiente'` y `funcionario_id = NULL`.
 10. **Respuesta:** se devuelve `respuesta`, el estado actualizado `datos`, la bandera `guardado`, el `reporte_id` y el tiempo total `seconds`.
 
 ### C. Máquina de Estados Lógica
@@ -136,7 +136,7 @@ GANESHA/
                     ┌──────────────────────────────┐
                     │ Faltan datos obligatorios    │
                     │ (nombre, subcategoría,       │
-                    │ ubicación, urgencia,         │
+                    │ ubicación, riesgo,           │
                     │ descripción)                 │
                     └──────────────┬───────────────┘
                                    │ usuario aporta datos
@@ -190,7 +190,7 @@ GANESHA/
 | Modelo | Campos | Uso |
 |--------|--------|-----|
 | `Message` | `role: str`, `content: str` | Mensajes del historial enviados por el frontend |
-| `Datos` | `nombre`, `telefono`, `correo`, `categoria`, `subcategoria`, `ubicacion`, `urgencia`, `descripcion` (`str \| None`), `latitud`, `longitud` (`float \| None`) | Estado acumulado del reporte |
+| `Datos` | `nombre`, `telefono`, `correo`, `categoria`, `subcategoria`, `ubicacion`, `riesgo`, `urgencia`, `descripcion` (`str \| None`), `latitud`, `longitud` (`float \| None`) | Estado acumulado del reporte; `riesgo` lo extrae la IA y `urgencia` la calcula el backend |
 | `ChatRequest` | `model` (default `qwen2.5:3b`), `messages: list[Message]`, `datos: Datos` | Cuerpo de `POST /chat` |
 
 #### Funciones auxiliares
@@ -202,7 +202,13 @@ GANESHA/
 | `telefono_valido(valor)` | Exige entre 7 y 15 dígitos y limita el texto a 20 caracteres |
 | `correo_valido(valor)` | Valida un correo con una expresión regular básica y lo pasa a minúsculas |
 | `normalizar_texto(texto)` | Pasa a minúsculas, elimina tildes, signos y espacios redundantes |
-| `urgencia_valida(valor)` | Normaliza `baja`, `media` o `alta` (y variantes `bajo`, `medio`, `alto`) |
+| `riesgo_valido(valor)` | Normaliza la respuesta de riesgo inmediato a `si` o `no` |
+| `calcular_urgencia(base, riesgo)` | Devuelve `alta` si hay riesgo; si no, la urgencia base de la subcategoría |
+| `base_urgencia(catalogo, categoria, subcategoria)` | Lee `urgencia_base` de la subcategoría |
+| `en_riobamba(lat, lon)` | Comprueba que una coordenada esté dentro del área de Riobamba |
+| `geocodificar(direccion)` | Busca la dirección en Nominatim dentro de Riobamba y devuelve lat/lon |
+| `reverse_geocodificar(lat, lon)` | Obtiene una referencia aproximada desde coordenadas GPS |
+| `variantes_direccion(direccion)` | Genera variantes de la dirección para el fallback de geocodificación |
 | `coordenada(valor, limite)` | Convierte latitud/longitud a número y valida su rango |
 | `datos_vacios()` | Devuelve el estado inicial con todos los campos en `None` |
 | `cargar_catalogo()` | Consulta categorías y subcategorías con sus descripciones y genera el texto para el prompt |
@@ -250,6 +256,7 @@ GANESHA/
     "categoria": null,
     "subcategoria": null,
     "ubicacion": null,
+    "riesgo": null,
     "urgencia": null,
     "descripcion": null,
     "latitud": null,
@@ -274,16 +281,17 @@ Los campos de `datos` son:
 | `categoria` | TEXT | Derivada | Categoría canónica resuelta desde el catálogo |
 | `subcategoria` | TEXT | Sí | Subcategoría canónica del catálogo |
 | `ubicacion` | TEXT | Sí | Dirección o referencia del lugar |
-| `urgencia` | TEXT | Sí | `baja`, `media` o `alta` |
+| `riesgo` | TEXT | Sí | `si` o `no`; lo extrae la IA de una pregunta concreta |
+| `urgencia` | TEXT | Calculada | `baja`, `media` o `alta`; la calcula el backend con `urgencia_base` + `riesgo` |
 | `descripcion` | TEXT | Sí | Detalle del problema |
-| `latitud` | REAL | No | Coordenada entre -90 y 90 |
-| `longitud` | REAL | No | Coordenada entre -180 y 180 |
+| `latitud` | REAL | Recomendado | Coordenada entre -90 y 90; si falta, se intenta geocodificar |
+| `longitud` | REAL | Recomendado | Coordenada entre -180 y 180; si falta, se intenta geocodificar |
 
 ### B. Cuerpo de la respuesta exitosa
 
 ```json
 {
-  "respuesta": "Reporte registrado",
+  "respuesta": "Reporte registrado con el número #19. El equipo municipal lo revisará y se comunicará contigo por teléfono o correo si necesita más información. Te avisaremos cuando cambie el estado. ¡Gracias por tu reporte!",
   "datos": {
     "nombre": null,
     "telefono": null,
@@ -291,13 +299,14 @@ Los campos de `datos` son:
     "categoria": null,
     "subcategoria": null,
     "ubicacion": null,
+    "riesgo": null,
     "urgencia": null,
     "descripcion": null,
     "latitud": null,
     "longitud": null
   },
   "guardado": true,
-  "reporte_id": 18,
+  "reporte_id": 19,
   "seconds": 18.01
 }
 ```
@@ -324,9 +333,11 @@ Los campos de `datos` son:
 | `503` | La tabla `categorias` está vacía | `El catálogo de categorías está vacío` |
 
 > [!IMPORTANT]
-> Los datos inválidos **no** generan un error HTTP. Si la urgencia, el correo, el teléfono, las coordenadas o la subcategoría no son válidos, se descartan, se conserva el estado previo y el backend responde `200` con una pregunta para completar el reporte (`guardado = false`, `reporte_id = null`).
+> Los datos inválidos **no** generan un error HTTP. Si el riesgo, el correo, el teléfono, las coordenadas o la subcategoría no son válidos, se descartan, se conserva el estado previo y el backend responde `200` con una pregunta para completar el reporte (`guardado = false`, `reporte_id = null`).
 >
 > Una subcategoría que no pertenece al catálogo nunca se guarda: `resolver_subcategoria()` la rechaza y el chat vuelve a pedir una clasificación válida.
+>
+> Si la dirección no se puede geocodificar, el backend **no guarda** el reporte y responde `200` pidiendo una referencia más específica o el uso del botón de ubicación. Esto evita reportes sin marcador en el geoportal.
 
 ---
 
@@ -373,8 +384,11 @@ funcionarios (1) ──< historial_estados (N)
 | `categoria_id` | `INTEGER` | NOT NULL, FK → `categorias(id)` | Categoría a la que pertenece |
 | `nombre` | `VARCHAR(60)` | NOT NULL | Nombre de la subcategoría |
 | `descripcion` | `TEXT` | NOT NULL | Descripción de la subcategoría |
+| `urgencia_base` | `VARCHAR(10)` | NOT NULL, DEFAULT `'media'`, CHECK `baja`, `media`, `alta` | Urgencia de partida de la subcategoría |
 
 > La combinación `(categoria_id, nombre)` es única.
+>
+> `urgencia_base` se combina con la respuesta de riesgo inmediato del ciudadano: si hay riesgo, la urgencia final es `alta`; si no, se conserva la base. El chat nunca le pide al ciudadano elegir un nivel de urgencia.
 
 #### `ciudadanos`
 
@@ -433,10 +447,12 @@ CREATE TABLE categorias (
 );
 
 CREATE TABLE subcategorias (
-    id           SERIAL PRIMARY KEY,
-    categoria_id INTEGER NOT NULL REFERENCES categorias(id),
-    nombre       VARCHAR(60) NOT NULL,
-    descripcion  TEXT NOT NULL,
+    id            SERIAL PRIMARY KEY,
+    categoria_id  INTEGER NOT NULL REFERENCES categorias(id),
+    nombre        VARCHAR(60) NOT NULL,
+    descripcion   TEXT NOT NULL,
+    urgencia_base VARCHAR(10) NOT NULL DEFAULT 'media'
+                  CHECK (urgencia_base IN ('baja', 'media', 'alta')),
     UNIQUE (categoria_id, nombre)
 );
 
@@ -496,6 +512,8 @@ La migración aplicada carga las categorías y subcategorías de referencia (10 
 | Riesgos | 4 |
 | Otros | 1 |
 
+La distribución de `urgencia_base` quedó en **15 altas, 24 medias y 16 bajas**. La migración que agrega la columna y carga esos valores está en `db/migracion_urgencia.sql`.
+
 ### 6.4 Notas de integridad
 
 - Las claves foráneas no declaran `ON DELETE`; por defecto PostgreSQL aplica `NO ACTION` y no permite borrar filas referenciadas.
@@ -505,7 +523,7 @@ La migración aplicada carga las categorías y subcategorías de referencia (10 
 - `reportes.urgencia` y `reportes.estado` tienen `CHECK`; `historial_estados.estado_nuevo` no lo tiene actualmente.
 - `password_hash` debe almacenar un hash, nunca una contraseña en texto plano.
 - Las claves foráneas no tienen índices explícitos; conviene añadirlos para consultas por ciudadano, reporte o funcionario.
-- El chat captura `nombre`, `telefono`/`correo`, `subcategoria`, `ubicacion`, `urgencia` y `descripcion`; no usa `apellido` ni `cedula`.
+- El chat captura `nombre`, `telefono`/`correo`, `subcategoria`, `ubicacion`, `riesgo` y `descripcion`; no usa `apellido` ni `cedula`. La `urgencia` final la calcula el backend con `urgencia_base` y `riesgo`.
 - `personas` ya no existe. El backend del chat ya inserta en `ciudadanos` y `reportes`; `funcionario_id` queda en `NULL` hasta que un funcionario atienda el reporte.
 
 ---
@@ -529,7 +547,8 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 {
   nombre: null, telefono: null, correo: null,
   categoria: null, subcategoria: null, ubicacion: null,
-  urgencia: null, descripcion: null, latitud: null, longitud: null
+  riesgo: null, urgencia: null, descripcion: null,
+  latitud: null, longitud: null
 }
 ```
 
@@ -541,7 +560,8 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 4. **Éxito:** actualiza `datos` con la respuesta, reemplaza la burbuja temporal por la respuesta real y muestra debajo `modelo · N s`. Si `guardado` es `true`, aparece el aviso `✓ Reporte #N registrado` durante 3 segundos.
 5. **Error:** elimina la burbuja temporal y la del usuario, revierte `history`, devuelve el texto al input y pinta una burbuja roja con el mensaje de error. Un `TypeError` se traduce como `"No se pudo conectar con el servidor"`.
 6. **Limpiar chat:** reinicia `history`, `datos`, el área de mensajes y el aviso; vuelve a pintar el saludo inicial.
-7. **Panel de estado:** muestra nombre y contacto, categoría/subcategoría, urgencia/ubicación y descripción con los valores acumulados en tiempo real.
+7. **Panel de estado:** muestra nombre y contacto, categoría/subcategoría, urgencia/ubicación y descripción con los valores acumulados en tiempo real. Si hay coordenadas GPS, añade una línea con latitud/longitud.
+8. **Botón 📍:** usa `navigator.geolocation` para adjuntar la ubicación actual al reporte; si el usuario lo usa, el backend omite la geocodificación por dirección y, si falta la dirección, la obtiene por geocodificación inversa.
 
 ### C. Detalles de interfaz
 
@@ -549,6 +569,7 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 |----------|----------------|
 | Selector de modelo | Opciones `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b`; se deshabilita durante la petición |
 | Botón `Enviar` | Se deshabilita mientras `busy` es `true` |
+| Botón 📍 | Solicita la ubicación GPS del navegador y adjunta latitud/longitud al reporte |
 | Botón `Limpiar chat` | Reinicia la conversación y el estado |
 | Panel de datos | Usa `white-space: pre-line` para mostrar varias líneas |
 | Burbujas | `textContent` en lugar de `innerHTML` para evitar inyección de HTML |
@@ -562,21 +583,24 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 
 ## 8. Reglas de Negocio y Heurísticas
 
-1. **La IA extrae; el backend decide:** Ollama propone `nombre`, `telefono`, `correo`, `categoria`, `subcategoria`, `ubicacion`, `urgencia`, `descripcion`, `latitud`, `longitud` y `respuesta`. Las validaciones, la resolución contra el catálogo y la inserción en PostgreSQL las realiza siempre `main.py`.
+1. **La IA extrae; el backend decide:** Ollama propone `nombre`, `telefono`, `correo`, `categoria`, `subcategoria`, `ubicacion`, `riesgo`, `descripcion`, `latitud`, `longitud` y `respuesta`. Las validaciones, la resolución contra el catálogo, el cálculo de urgencia y la inserción en PostgreSQL las realiza siempre `main.py`.
 2. **Catálogo obligatorio:** la subcategoría debe existir en `subcategorias` y pertenecer a su categoría. `resolver_subcategoria()` normaliza tildes y mayúsculas, y rechaza cualquier valor que no esté en el catálogo. Sin subcategoría válida no se guarda el reporte.
-3. **Datos obligatorios:** `nombre`, `subcategoria`, `ubicacion`, `urgencia` y `descripcion`. El teléfono y el correo son opcionales; el chat puede pedirlos, pero no bloquean el registro.
-4. **Urgencia controlada:** `urgencia_valida()` acepta `baja`, `media` o `alta` (y variantes `bajo`, `medio`, `alto`). Cualquier otro valor se descarta.
-5. **Coordenadas opcionales:** `coordenada()` valida latitud entre -90 y 90 y longitud entre -180 y 180. Si falta una de las dos o está fuera de rango, se descartan ambas y se conservan las previas.
-6. **Nunca borrar datos con `null`:** la combinación usa `valor_nuevo or valor_previo`, de modo que una extracción incompleta no elimina información ya capturada.
-7. **Anti-repetición:** `es_repeticion()` compara la respuesta normalizada (sin tildes, signos ni mayúsculas) contra el último mensaje del usuario y la última respuesta del asistente. Si coincide, se considera eco.
-8. **Segunda llamada conversacional:** si hubo repetición o el usuario acaba de aportar datos y aún faltan campos, se pide una respuesta natural sin JSON. Si también repite, se usa `pedir_dato()` como fallback determinista.
-9. **Reinicio tras guardar:** al insertar correctamente, el backend responde `"Reporte registrado"`, marca `guardado = true`, devuelve `reporte_id` y reinicia `datos` a `null`. El frontend refleja ese reinicio y el siguiente turno empieza un reporte nuevo.
-10. **Aislamiento por reporte:** el string exacto `"Reporte registrado"` actúa como marcador de corte. `mensajes_persona_actual()` ignora todo lo anterior a ese mensaje para que la IA no mezcle reportes.
-11. **Determinismo:** ambas llamadas a Ollama usan `temperature: 0` para reducir variabilidad en la extracción y en las respuestas.
-12. **Salida estructurada:** `FORMAT` obliga al modelo a devolver un objeto con los 10 campos del reporte y `respuesta`; los campos de datos admiten `null`.
-13. **Persistencia transaccional:** `guardar_reporte()` busca un ciudadano por correo o teléfono; si no existe, lo crea; luego inserta el reporte. Todo ocurre dentro de `conn.transaction()` y con parámetros `%s`.
-14. **Sin historial en el alta:** el chat no escribe en `historial_estados` porque `funcionario_id` es `NOT NULL`. El reporte nace con `estado = 'pendiente'`, `funcionario_id = NULL` y `creado_en = NOW()`.
-15. **Reutilización de ciudadanos:** si ya existe un ciudadano con el mismo correo (sin distinguir mayúsculas) o el mismo teléfono, se reutiliza su `id` en lugar de crear un duplicado.
+3. **Datos obligatorios:** `nombre`, `subcategoria`, `ubicacion`, `riesgo` y `descripcion`. El teléfono y el correo son opcionales; el chat puede pedirlos, pero no bloquean el registro.
+4. **Urgencia determinada por el sistema:** el chat **no** pregunta al usuario si el reporte es de urgencia baja, media o alta. La IA hace una pregunta concreta sobre peligro inmediato y devuelve `riesgo = si/no`. `calcular_urgencia()` aplica: `riesgo = si` → `alta`; `riesgo = no` → `urgencia_base` de la subcategoría. La base se guarda en `subcategorias.urgencia_base`.
+5. **Coordenadas:** `coordenada()` valida latitud entre -90 y 90 y longitud entre -180 y 180; `en_riobamba()` exige que el punto caiga dentro del área de Riobamba. Si el usuario comparte su ubicación con el botón 📍, se usan esas coordenadas; si están fuera de Riobamba, se descartan y se geocodifica la dirección.
+6. **Geocodificación obligatoria para el mapa:** `geocodificar()` consulta Nominatim/OpenStreetMap con la dirección y un `viewbox` de Riobamba. Si no encuentra la dirección, el backend no guarda el reporte y pide una referencia más específica o el uso del botón de ubicación.
+7. **Nunca borrar datos con `null`:** la combinación usa `valor_nuevo or valor_previo`, de modo que una extracción incompleta no elimina información ya capturada.
+8. **Anti-repetición:** `es_repeticion()` compara la respuesta normalizada (sin tildes, signos ni mayúsculas) contra el último mensaje del usuario y la última respuesta del asistente. Si coincide, se considera eco.
+9. **Insistencia en datos faltantes:** `faltantes_sin_mencionar()` evita repetir campos que la IA ya preguntó; si falta alguno, `pedir_dato()` añade una solicitud determinista. Así el chat no concluye hasta tener nombre, dirección, riesgo y descripción.
+10. **Segunda llamada conversacional:** si hubo repetición o el usuario acaba de aportar datos y aún faltan campos, se pide una respuesta natural sin JSON. Si también repite, se usa `pedir_dato()` como fallback determinista.
+11. **Cierre amable:** al guardar, el backend responde con el número de reporte, explica que el equipo municipal lo revisará, que se contactará por teléfono/correo si necesita más información y que se avisará cuando cambie el estado.
+12. **Reinicio tras guardar:** marca `guardado = true`, devuelve `reporte_id` y reinicia `datos` a `null`. El frontend refleja ese reinicio y el siguiente turno empieza un reporte nuevo.
+13. **Aislamiento por reporte:** `mensajes_persona_actual()` descarta la conversación anterior al último mensaje del asistente que empieza con `"Reporte registrado"`.
+14. **Determinismo:** ambas llamadas a Ollama usan `temperature: 0` para reducir variabilidad en la extracción y en las respuestas.
+15. **Salida estructurada:** `FORMAT` obliga al modelo a devolver 10 campos de datos (incluido `riesgo`) y `respuesta`; los campos de datos admiten `null`.
+16. **Persistencia transaccional:** `guardar_reporte()` busca un ciudadano por correo o teléfono; si no existe, lo crea; luego inserta el reporte. Todo ocurre dentro de `conn.transaction()` y con parámetros `%s`.
+17. **Sin historial en el alta:** el chat no escribe en `historial_estados` porque `funcionario_id` es `NOT NULL`. El reporte nace con `estado = 'pendiente'`, `funcionario_id = NULL` y `creado_en = NOW()`.
+18. **Reutilización de ciudadanos:** si ya existe un ciudadano con el mismo correo (sin distinguir mayúsculas) o el mismo teléfono, se reutiliza su `id` en lugar de crear un duplicado.
 
 ---
 
@@ -590,6 +614,7 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 | PostgreSQL | 13 o superior, con una base de datos llamada `ganesha` |
 | Ollama | 0.5 o superior, instalado y en ejecución en `http://127.0.0.1:11434` |
 | Modelo | `qwen2.5:3b` descargado (**obligatorio**); los demás modelos del selector son opcionales |
+| Internet | Necesario para geocodificar con Nominatim/OpenStreetMap y cargar los tiles del geoportal |
 
 ### B. Preparación del entorno
 
@@ -621,10 +646,12 @@ CREATE TABLE categorias (
 );
 
 CREATE TABLE subcategorias (
-    id           SERIAL PRIMARY KEY,
-    categoria_id INTEGER NOT NULL REFERENCES categorias(id),
-    nombre       VARCHAR(60) NOT NULL,
-    descripcion  TEXT NOT NULL,
+    id            SERIAL PRIMARY KEY,
+    categoria_id  INTEGER NOT NULL REFERENCES categorias(id),
+    nombre        VARCHAR(60) NOT NULL,
+    descripcion   TEXT NOT NULL,
+    urgencia_base VARCHAR(10) NOT NULL DEFAULT 'media'
+                  CHECK (urgencia_base IN ('baja', 'media', 'alta')),
     UNIQUE (categoria_id, nombre)
 );
 
@@ -673,7 +700,7 @@ CREATE TABLE historial_estados (
 > La base aplicada incluye las 10 categorías y 55 subcategorías de referencia de la sección 6.3. Si se recrea la base desde cero, hay que cargar ese seed; sin subcategorías no se pueden crear reportes.
 
 > [!TIP]
-> El DDL completo está versionado en `db/schema.sql`. Para pruebas del geoportal, `db/seed_test.sql` carga 3 funcionarios, 8 ciudadanos y 15 reportes con coordenadas. Ese archivo es solo para desarrollo y asume una base recién creada.
+> El DDL completo está versionado en `db/schema.sql`. Para bases existentes, `db/migracion_urgencia.sql` agrega `subcategorias.urgencia_base` y carga los valores. Para pruebas del geoportal, `db/seed_test.sql` carga 3 funcionarios, 8 ciudadanos y 15 reportes con coordenadas. Ese archivo es solo para desarrollo y asume una base recién creada.
 
 > [!IMPORTANT]
 > Este es el esquema vigente. El backend del chat ya fue migrado: `guardar_reporte()` inserta en `ciudadanos` y `reportes`. El panel administrativo consulta las mismas tablas.
@@ -779,13 +806,14 @@ http://127.0.0.1:8001/docs
 ### F. Uso del chat
 
 1. Elegir el modelo en el selector superior (debe existir en `ollama list`).
-2. Describir el problema: qué pasa, dónde ocurre, qué tan urgente es y el nombre de contacto. Ejemplo: `Hay un bache grande en la Av. Daniel León Borja frente al Terminal. Es peligroso para los carros. Me llamo Ana Pérez y mi teléfono es 0991234567.`
-3. El panel inferior muestra los datos que se van capturando: nombre/contacto, categoría/subcategoría, urgencia/ubicación y descripción.
-4. Cuando los datos obligatorios estén completos y la subcategoría sea válida, el backend crea el ciudadano (si hace falta) y el reporte. Aparecerá `✓ Reporte #N registrado` y el formulario quedará listo para un nuevo reporte.
-5. Usar `Limpiar chat` para reiniciar manualmente la conversación y el estado.
+2. Describir el problema: qué pasa, dónde ocurre y el nombre de contacto. El chat preguntará si hay riesgo inmediato para personas, vehículos o viviendas; **no** te pedirá elegir un nivel de urgencia. Ejemplo: `Hay un bache grande en la Av. Daniel León Borja frente al Terminal. Es peligroso para los carros. Me llamo Ana Pérez y mi teléfono es 0991234567.`
+3. El panel inferior muestra los datos que se van capturando: nombre/contacto, categoría/subcategoría, urgencia calculada/ubicación, descripción y, si se usó, la ubicación GPS.
+4. Si quieres aportar la ubicación exacta, pulsa el botón 📍 antes de enviar; el navegador pedirá permiso para usar tu ubicación.
+5. Cuando los datos obligatorios estén completos y la dirección se pueda ubicar en el mapa, el backend crea el ciudadano (si hace falta) y el reporte. Aparecerá `✓ Reporte #N registrado` y el formulario quedará listo para un nuevo reporte. Si la dirección no se encuentra, el chat pedirá una referencia más específica y no guardará todavía.
+6. Usar `Limpiar chat` para reiniciar manualmente la conversación y el estado.
 
 > [!NOTE]
-> El modelo puede pedir aclaraciones si no alcanza a clasificar el problema. Si Ollama no está corriendo, el backend responde `503`; si PostgreSQL no está disponible, también. La creación del reporte no depende de que el usuario dé teléfono o correo.
+> El modelo puede pedir aclaraciones si no alcanza a clasificar el problema. Si Ollama no está corriendo, el backend responde `503`; si PostgreSQL no está disponible, también. La creación del reporte no depende de que el usuario dé teléfono o correo. La geocodificación requiere conexión a internet y respeta el límite de 1 petición por segundo de Nominatim.
 
 ### G. Prueba rápida con `curl`
 
@@ -808,7 +836,11 @@ curl -X POST http://127.0.0.1:8000/chat \
 | `DB_CONFIG["user"]` | `main.py` / `admin.py` | `postgres` | Usuario de PostgreSQL |
 | `DB_CONFIG["connect_timeout"]` | `main.py` / `admin.py` | `5` s | Timeout de conexión a la base de datos |
 | `OLLAMA_URL` | `main.py` | `http://127.0.0.1:11434/api/chat` | Endpoint de Ollama (IPv4) |
+| `NOMINATIM_URL` | `main.py` | `https://nominatim.openstreetmap.org/search` | Geocodificación de direcciones |
+| `NOMINATIM_REVERSE_URL` | `main.py` | `https://nominatim.openstreetmap.org/reverse` | Geocodificación inversa para GPS |
+| `RIOBAMBA_VIEWBOX` | `main.py` | `-78.75,-1.60,-78.58,-1.75` | Límite geográfico de Riobamba para Nominatim |
 | Timeout de Ollama | `main.py` | `120` s | Timeout de `httpx.AsyncClient` en ambas llamadas |
+| Timeout de Nominatim | `main.py` | `12` s | Timeout de geocodificación |
 | `temperature` | `main.py` | `0` | Determinismo de las respuestas |
 | Modelo por defecto | `main.py` / frontend | `qwen2.5:3b` | Modelo usado si el cliente no envía otro |
 | Modelos del selector | `ganesha/index.html` | `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b` | Deben existir en Ollama para funcionar |
@@ -839,6 +871,9 @@ curl -X POST http://127.0.0.1:8000/chat \
 16. **WebSocket por consulta periódica:** el backend del geoportal consulta la base cada 3 segundos. Es simple y detecta inserts directos, pero no escala como LISTEN/NOTIFY ni como eventos push. Es una decisión deliberada del prototipo.
 17. **WebSocket sin autenticación:** `/ws/reportes` no valida sesión; cualquier cliente que conozca la URL puede escuchar los reportes. Es aceptable en local, no en exposición pública.
 18. **Sin gestión de reportes desde el admin:** el geoportal solo consulta y muestra. No hay endpoints para crear, editar, asignar funcionario o cambiar el estado de un reporte, ni una UI para `historial_estados`.
+19. **Dependencia de Nominatim:** la geocodificación usa el servicio público de OpenStreetMap (máximo 1 petición/segundo, con User-Agent). Si el servicio falla o no encuentra la dirección, el reporte no se guarda hasta que el usuario dé una referencia más precisa o comparta su ubicación.
+20. **Direcciones aproximadas:** para intersecciones que Nominatim no resuelve (por ejemplo, “Lizarzaburu y Manabí”), el backend geocodifica una de las calles y marca la ubicación como aproximada. El marcador puede quedar a unas cuadras del punto exacto.
+21. **`urgencia_base` es una decisión de negocio:** los 15/24/16 valores asignados son una propuesta inicial. Deben revisarse con el municipio y ajustarse en `subcategorias.urgencia_base` sin tocar el código.
 
 ---
 

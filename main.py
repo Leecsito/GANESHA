@@ -22,6 +22,14 @@ load_dotenv(BASE_DIR / ".env")
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 GANESHA_DIR = BASE_DIR / "ganesha"
 
+NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
+NOMINATIM_HEADERS = {
+    "User-Agent": "GANESHA/1.0 (+https://github.com/Leecsito/GANESHA)"
+}
+# Vista aproximada de Riobamba: izquierda, arriba, derecha, abajo
+RIOBAMBA_VIEWBOX = "-78.75,-1.60,-78.58,-1.75"
+
 # La contraseña nunca se escribe en el código; se lee del .env
 DB_CONFIG = {
     "host": "localhost",
@@ -37,22 +45,29 @@ SYSTEM_PROMPT = (
     "problemas urbanos y ambientales. "
     "Conversa con el ciudadano y extrae los datos necesarios para crear un reporte. "
     "Extrae SOLO lo que el usuario dijo explícitamente; si un dato no fue dicho, devuelve null. "
-    "No inventes nombres, direcciones, coordenadas, urgencias ni descripciones. "
+    "No inventes nombres, direcciones, coordenadas, riesgos ni descripciones. "
     "Debes clasificar el problema en UNA categoría y UNA subcategoría EXACTAS del catálogo. "
     "Usa el nombre tal como aparece en el catálogo, sin agregar texto adicional. "
     "Si la descripción no alcanza para elegir una subcategoría, deja 'subcategoria' en null "
     "y pide al usuario que aclare qué está pasando. "
-    "Los datos obligatorios son: nombre, subcategoría, ubicación, urgencia y descripción. "
+    "Los datos obligatorios son: nombre, subcategoría, ubicación, descripción y la respuesta de riesgo. "
     "El teléfono y el correo son opcionales; puedes pedirlos una vez, pero no bloquees el registro por ellos. "
-    "La urgencia debe ser exactamente 'baja', 'media' o 'alta'. "
-    "Criterios de urgencia: alta = riesgo para la vida, la seguridad o peligro inminente; "
-    "media = afecta el uso normal del espacio o servicio; baja = molestia menor, estética o mantenimiento no urgente. "
+    "No preguntes al usuario qué nivel de urgencia tiene ni le pidas elegir entre baja, media o alta. "
+    "La urgencia la calcula el sistema combinando la subcategoría con un riesgo concreto. "
+    "Para determinar el riesgo, haz una pregunta concreta: ¿hay alguna persona, vehículo o vivienda "
+    "en peligro inmediato, o el problema bloquea el paso? "
+    "Devuelve 'riesgo' = 'si' solo si el usuario reporta un peligro inmediato para personas, "
+    "vehículos o viviendas; 'no' si dice que no hay peligro inmediato; null si aún no lo sabes. "
+    "No interpretes frases como 'no es urgente' o 'no es vital' como ausencia de riesgo; "
+    "si el usuario solo dice eso, sin mencionar personas, vehículos, viviendas o bloqueo, "
+    "deja 'riesgo' en null y pregunta por esos hechos concretos. "
     "Si el usuario da coordenadas, extrae latitud y longitud; si no, devuélvelas en null. "
     "En 'respuesta' escribe únicamente lo que le dirías al usuario, en español, de forma natural, breve y amable. "
-    "Si faltan datos obligatorios, pide específicamente los que faltan. "
+    "Si faltan datos obligatorios, pide específicamente los que faltan, incluida la dirección o referencia del lugar. "
     "Nunca repitas literalmente el mensaje del usuario ni tus respuestas anteriores. "
     "Si el usuario pregunta por el proceso, explica que los datos se usan para registrar y atender su reporte. "
-    "No afirmes que el reporte ya fue guardado; el sistema lo confirmará al final. "
+    "No afirmes que el reporte ya fue guardado ni anuncies un nivel de urgencia; "
+    "el sistema lo confirmará y calculará al final. "
     "No pidas cédula ni datos que no estén en el catálogo."
 )
 
@@ -62,9 +77,13 @@ NATURAL_PROMPT = (
     "Reconoce lo que dice el usuario y responde a su pregunta o comentario antes de pedir datos. "
     "Nunca repitas el mensaje del usuario ni tus respuestas anteriores. "
     "No inventes datos ni prometas procedimientos que no existen. "
-    "Los datos obligatorios del reporte son: nombre, subcategoría, ubicación, urgencia y descripción. "
+    "Los datos obligatorios del reporte son: nombre, subcategoría, ubicación, descripción "
+    "y la respuesta de riesgo. "
     "El teléfono y el correo son opcionales. "
-    "Si faltan datos obligatorios, pídelos de forma amable al final, sin insistir de forma repetitiva. "
+    "No preguntes al usuario qué nivel de urgencia tiene; la urgencia la calcula el sistema. "
+    "Si falta la respuesta de riesgo, pregunta si hay personas, vehículos o viviendas en peligro "
+    "inmediato o si el problema bloquea el paso. "
+    "Si faltan otros datos obligatorios, pídelos de forma amable al final, sin insistir de forma repetitiva. "
     "No pidas cédula. "
     "Si el usuario pregunta por qué se piden los datos, explica que son para registrar y atender su reporte."
 )
@@ -79,7 +98,7 @@ FORMAT = {
         "categoria": {"type": ["string", "null"]},
         "subcategoria": {"type": ["string", "null"]},
         "ubicacion": {"type": ["string", "null"]},
-        "urgencia": {"type": ["string", "null"]},
+        "riesgo": {"type": ["string", "null"]},
         "descripcion": {"type": ["string", "null"]},
         "latitud": {"type": ["number", "null"]},
         "longitud": {"type": ["number", "null"]},
@@ -92,7 +111,7 @@ FORMAT = {
         "categoria",
         "subcategoria",
         "ubicacion",
-        "urgencia",
+        "riesgo",
         "descripcion",
         "latitud",
         "longitud",
@@ -107,6 +126,7 @@ CAMPOS = (
     "categoria",
     "subcategoria",
     "ubicacion",
+    "riesgo",
     "urgencia",
     "descripcion",
     "latitud",
@@ -128,6 +148,7 @@ class Datos(BaseModel):
     categoria: str | None = None
     subcategoria: str | None = None
     ubicacion: str | None = None
+    riesgo: str | None = None
     urgencia: str | None = None
     descripcion: str | None = None
     latitud: float | None = None
@@ -181,17 +202,25 @@ def normalizar_texto(texto: str) -> str:
     return " ".join(texto.split())
 
 
-def urgencia_valida(valor) -> str | None:
-    """Normaliza la urgencia a baja, media o alta."""
+def riesgo_valido(valor) -> str | None:
+    """Normaliza la respuesta de riesgo inmediato a 'si' o 'no'."""
     valor = normalizar_texto(texto_limpio(valor) or "")
-    return {
-        "baja": "baja",
-        "bajo": "baja",
-        "media": "media",
-        "medio": "media",
-        "alta": "alta",
-        "alto": "alta",
-    }.get(valor)
+    if valor in ("si", "hay", "existe", "verdadero", "true", "1"):
+        return "si"
+    if valor in ("no", "ninguno", "no hay", "falso", "false", "0"):
+        return "no"
+    return None
+
+
+def calcular_urgencia(base: str | None, riesgo: str | None) -> str | None:
+    """Calcula la urgencia final con la base de la subcategoría y el riesgo."""
+    if base not in ("baja", "media", "alta"):
+        return None
+    if riesgo == "si":
+        return "alta"
+    if riesgo == "no":
+        return base
+    return None
 
 
 def coordenada(valor, limite: int) -> float | None:
@@ -207,6 +236,13 @@ def coordenada(valor, limite: int) -> float | None:
     return numero
 
 
+def en_riobamba(lat: float | None, lon: float | None) -> bool:
+    """Comprueba que una coordenada esté dentro del área de Riobamba."""
+    if lat is None or lon is None:
+        return False
+    return -1.75 <= lat <= -1.60 and -78.75 <= lon <= -78.58
+
+
 def datos_vacios() -> dict:
     """Estado inicial de un reporte."""
     return {campo: None for campo in CAMPOS}
@@ -218,7 +254,8 @@ def cargar_catalogo() -> dict:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT c.nombre, c.descripcion, s.id, s.nombre, s.descripcion
+                SELECT c.nombre, c.descripcion, s.id, s.nombre, s.descripcion,
+                       s.urgencia_base
                 FROM categorias c
                 JOIN subcategorias s ON s.categoria_id = c.id
                 ORDER BY c.id, s.id
@@ -229,7 +266,7 @@ def cargar_catalogo() -> dict:
     categorias: dict = {}
     subcategorias: dict = {}
 
-    for categoria, cat_desc, sub_id, sub_nombre, sub_desc in filas:
+    for categoria, cat_desc, sub_id, sub_nombre, sub_desc, urgencia_base in filas:
         cat_norm = normalizar_texto(categoria)
         sub_norm = normalizar_texto(sub_nombre)
 
@@ -241,6 +278,7 @@ def cargar_catalogo() -> dict:
             "id": sub_id,
             "nombre": sub_nombre,
             "descripcion": sub_desc,
+            "urgencia_base": urgencia_base,
         }
         subcategorias.setdefault(sub_norm, []).append(
             {
@@ -249,6 +287,7 @@ def cargar_catalogo() -> dict:
                 "categoria": categoria,
                 "categoria_norm": cat_norm,
                 "descripcion": sub_desc,
+                "urgencia_base": urgencia_base,
             }
         )
 
@@ -306,6 +345,20 @@ def resolver_categoria(catalogo: dict, categoria: str | None) -> str | None:
     return cat["nombre"] if cat else None
 
 
+def base_urgencia(
+    catalogo: dict, categoria: str | None, subcategoria: str | None
+) -> str | None:
+    """Devuelve la urgencia base de una subcategoría del catálogo."""
+    _, _, sub_id = resolver_subcategoria(catalogo, categoria, subcategoria)
+    if sub_id is None:
+        return None
+    for lista in catalogo["subcategorias"].values():
+        for opcion in lista:
+            if opcion["id"] == sub_id:
+                return opcion.get("urgencia_base")
+    return None
+
+
 def combinar_categoria(
     catalogo: dict, previos: dict, extraido: dict
 ) -> tuple[str | None, str | None]:
@@ -356,7 +409,8 @@ def normalizar_previos(datos: Datos, catalogo: dict) -> dict:
         "categoria": texto_limpio(datos.categoria),
         "subcategoria": texto_limpio(datos.subcategoria),
         "ubicacion": texto_limpio(datos.ubicacion),
-        "urgencia": urgencia_valida(datos.urgencia),
+        "riesgo": riesgo_valido(datos.riesgo),
+        "urgencia": None,
         "descripcion": texto_limpio(datos.descripcion),
         "latitud": coordenada(datos.latitud, 90),
         "longitud": coordenada(datos.longitud, 180),
@@ -373,9 +427,12 @@ def normalizar_previos(datos: Datos, catalogo: dict) -> dict:
         previos["subcategoria"] = None
         previos["categoria"] = resolver_categoria(catalogo, previos["categoria"])
 
-    if previos["latitud"] is None or previos["longitud"] is None:
+    if not en_riobamba(previos["latitud"], previos["longitud"]):
         previos["latitud"] = None
         previos["longitud"] = None
+
+    base = base_urgencia(catalogo, previos["categoria"], previos["subcategoria"])
+    previos["urgencia"] = calcular_urgencia(base, previos["riesgo"])
 
     return previos
 
@@ -391,16 +448,56 @@ def campos_faltantes(datos: dict) -> list[str]:
         )
     if not datos["ubicacion"]:
         faltantes.append("ubicación")
-    if not datos["urgencia"]:
-        faltantes.append("urgencia (baja, media o alta)")
+    if datos.get("riesgo") not in ("si", "no"):
+        faltantes.append(
+            "si hay riesgo inmediato para personas, vehículos o viviendas"
+        )
     if not datos["descripcion"]:
         faltantes.append("descripción del problema")
     return faltantes
 
 
-def pedir_dato(datos: dict) -> str:
+CLAVES_FALTANTES = {
+    "nombre": ("nombre", "llamas", "llamo"),
+    "categoría y subcategoría": ("categoria", "subcategoria", "tipo"),
+    "subcategoría": ("subcategoria", "categoria", "tipo"),
+    "ubicación": ("ubicacion", "direccion", "lugar", "donde"),
+    "si hay riesgo inmediato para personas, vehículos o viviendas": (
+        "riesgo",
+        "peligro",
+        "personas",
+        "vehiculos",
+        "viviendas",
+        "bloquea",
+    ),
+    "descripción del problema": (
+        "descripcion",
+        "problema",
+        "detalle",
+        "cuentame",
+        "que paso",
+    ),
+}
+
+
+def faltantes_sin_mencionar(respuesta: str, faltantes: list[str]) -> list[str]:
+    """Evita repetir en el texto los campos que la IA ya preguntó."""
+    normalizada = normalizar_texto(respuesta)
+    return [
+        faltante
+        for faltante in faltantes
+        if not any(
+            clave in normalizada
+            for clave in CLAVES_FALTANTES.get(faltante, ())
+        )
+    ]
+
+
+def pedir_dato(datos: dict, faltantes: list[str] | None = None) -> str:
     """Frase natural y determinista para pedir los datos que falten."""
-    faltantes = campos_faltantes(datos)
+    faltantes = (
+        list(faltantes) if faltantes is not None else campos_faltantes(datos)
+    )
     if not faltantes:
         return "¿Confirmas que registre el reporte?"
     if len(faltantes) == 1:
@@ -419,7 +516,7 @@ def mensajes_persona_actual(messages: list[Message]) -> list[Message]:
     for i in range(len(messages) - 1, -1, -1):
         if (
             messages[i].role == "assistant"
-            and messages[i].content.strip() == "Reporte registrado"
+            and messages[i].content.strip().startswith("Reporte registrado")
         ):
             return messages[i + 1 :]
     return messages
@@ -527,6 +624,122 @@ def guardar_reporte(datos: dict, subcategoria_id: int) -> int:
                 return cur.fetchone()[0]
 
 
+def variantes_direccion(direccion: str) -> list[str]:
+    """Genera variantes de una dirección para intentar geocodificarla."""
+    base = direccion.strip()
+    variantes = [base]
+    partes = re.split(
+        r",|\s+y\s+|\s+esquina\s+|\s+entre\s+|\s+frente\s+al\s+"
+        r"|\s+cerca\s+de\s+|\s+junto\s+a\s+",
+        base,
+        flags=re.IGNORECASE,
+    )
+    for parte in partes:
+        limpia = re.sub(
+            r"\b(calle|avenida|av\.?|carrera|pasaje|sector|barrio)\b",
+            " ",
+            parte,
+            flags=re.IGNORECASE,
+        )
+        limpia = re.sub(r"\s+", " ", limpia).strip(" ,.")
+        if len(limpia) >= 4:
+            variantes.append(limpia)
+
+    vistos = set()
+    resultado = []
+    for variante in variantes:
+        clave = variante.lower()
+        if clave not in vistos:
+            vistos.add(clave)
+            resultado.append(variante)
+    return resultado
+
+
+async def _nominatim_search(query: str, bounded: bool = True) -> dict | None:
+    """Consulta Nominatim y devuelve el primer resultado válido."""
+    params = {
+        "q": query,
+        "format": "jsonv2",
+        "limit": 1,
+        "countrycodes": "ec",
+        "addressdetails": 1,
+    }
+    if bounded:
+        params["viewbox"] = RIOBAMBA_VIEWBOX
+        params["bounded"] = 1
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=12, headers=NOMINATIM_HEADERS
+        ) as client:
+            response = await client.get(NOMINATIM_URL, params=params)
+            response.raise_for_status()
+            data = response.json()
+    except (httpx.HTTPError, TypeError, ValueError):
+        return None
+
+    if not isinstance(data, list) or not data:
+        return None
+
+    item = data[0]
+    try:
+        return {
+            "lat": float(item["lat"]),
+            "lon": float(item["lon"]),
+            "display_name": texto_limpio(item.get("display_name")) or "",
+            "aproximada": False,
+        }
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+async def geocodificar(direccion: str) -> dict | None:
+    """Geocodifica una dirección dentro de Riobamba, con fallback por calles."""
+    if not direccion:
+        return None
+
+    variantes = variantes_direccion(direccion)
+    for indice, variante in enumerate(variantes):
+        resultado = await _nominatim_search(
+            f"{variante}, Riobamba, Ecuador", bounded=True
+        )
+        if resultado:
+            resultado["aproximada"] = indice > 0
+            return resultado
+        await asyncio.sleep(1.1)
+
+    # Último intento sin límite geográfico, aceptando solo resultados de Riobamba
+    resultado = await _nominatim_search(
+        f"{variantes[0]}, Ecuador", bounded=False
+    )
+    if resultado:
+        nombre = resultado["display_name"].lower()
+        if "riobamba" in nombre or "chimborazo" in nombre:
+            resultado["aproximada"] = True
+            return resultado
+    return None
+
+
+async def reverse_geocodificar(lat: float, lon: float) -> str | None:
+    """Obtiene una dirección aproximada a partir de coordenadas."""
+    params = {
+        "lat": lat,
+        "lon": lon,
+        "format": "jsonv2",
+        "addressdetails": 1,
+    }
+    try:
+        async with httpx.AsyncClient(
+            timeout=12, headers=NOMINATIM_HEADERS
+        ) as client:
+            response = await client.get(NOMINATIM_REVERSE_URL, params=params)
+            response.raise_for_status()
+            data = response.json()
+    except (httpx.HTTPError, TypeError, ValueError):
+        return None
+    return texto_limpio(data.get("display_name"))
+
+
 @app.post("/chat")
 async def chat(body: ChatRequest):
     """Extrae los datos con Ollama, los valida y crea el reporte si está completo."""
@@ -607,7 +820,7 @@ async def chat(body: ChatRequest):
     telefono_nuevo = telefono_valido(extraido.get("telefono"))
     correo_nuevo = correo_valido(extraido.get("correo"))
     ubicacion_nueva = texto_limpio(extraido.get("ubicacion"))
-    urgencia_nueva = urgencia_valida(extraido.get("urgencia"))
+    riesgo_nuevo = riesgo_valido(extraido.get("riesgo"))
     descripcion_nueva = texto_limpio(extraido.get("descripcion"))
     cat_nueva, sub_nueva = combinar_categoria(catalogo, previos, extraido)
 
@@ -620,6 +833,10 @@ async def chat(body: ChatRequest):
         lat_final = lat_nueva
         lon_final = lon_nueva
 
+    if not en_riobamba(lat_final, lon_final):
+        lat_final = None
+        lon_final = None
+
     # Combinar sin pisar un valor previo con null
     datos = {
         "nombre": nombre_nuevo or previos["nombre"],
@@ -628,11 +845,15 @@ async def chat(body: ChatRequest):
         "categoria": cat_nueva,
         "subcategoria": sub_nueva,
         "ubicacion": ubicacion_nueva or previos["ubicacion"],
-        "urgencia": urgencia_nueva or previos["urgencia"],
+        "riesgo": riesgo_nuevo or previos["riesgo"],
+        "urgencia": None,
         "descripcion": descripcion_nueva or previos["descripcion"],
         "latitud": lat_final,
         "longitud": lon_final,
     }
+
+    base = base_urgencia(catalogo, datos["categoria"], datos["subcategoria"])
+    datos["urgencia"] = calcular_urgencia(base, datos["riesgo"])
 
     respuesta_ia = texto_limpio(extraido.get("respuesta"))
     respuesta = respuesta_ia or pedir_dato(datos)
@@ -645,7 +866,7 @@ async def chat(body: ChatRequest):
             correo_nuevo is not None,
             sub_nueva is not None,
             ubicacion_nueva is not None,
-            urgencia_nueva is not None,
+            riesgo_nuevo is not None,
             descripcion_nueva is not None,
             lat_nueva is not None,
             lon_nueva is not None,
@@ -653,10 +874,28 @@ async def chat(body: ChatRequest):
     )
     repetida = es_repeticion(respuesta_ia or "", conversacion)
 
+    # Si el usuario compartió coordenadas pero no una dirección, obtener una
+    # referencia aproximada mediante geocodificación inversa.
+    if (
+        datos["latitud"] is not None
+        and datos["longitud"] is not None
+        and not datos["ubicacion"]
+    ):
+        direccion = await reverse_geocodificar(
+            datos["latitud"], datos["longitud"]
+        )
+        datos["ubicacion"] = direccion or (
+            f"Ubicación GPS ({datos['latitud']:.5f}, {datos['longitud']:.5f})"
+        )
+
     _, _, subcategoria_id = resolver_subcategoria(
         catalogo, datos["categoria"], datos["subcategoria"]
     )
-    completo = not campos_faltantes(datos) and subcategoria_id is not None
+    completo = (
+        not campos_faltantes(datos)
+        and subcategoria_id is not None
+        and datos["urgencia"] is not None
+    )
 
     # Si el modelo repite, o acaba de recibir datos, pide una respuesta conversacional
     if not completo and (repetida or hubo_datos):
@@ -666,29 +905,65 @@ async def chat(body: ChatRequest):
         elif repetida:
             respuesta = pedir_dato(datos)
 
+    # Asegurar que la respuesta pida explícitamente los datos que falten,
+    # aunque el modelo haya olvidado mencionarlos.
+    if not completo:
+        pendientes = faltantes_sin_mencionar(
+            respuesta, campos_faltantes(datos)
+        )
+        if pendientes:
+            solicitud = pedir_dato(datos, pendientes)
+            respuesta = f"{respuesta}\n\n{solicitud}".strip()
+
     guardado = False
     reporte_id = None
+    geo_aproximada = False
 
     # La validación y la inserción las hace el backend, no la IA
     if completo and subcategoria_id is not None:
-        try:
-            reporte_id = await asyncio.to_thread(
-                guardar_reporte, datos, subcategoria_id
-            )
-        except psycopg.OperationalError:
-            return JSONResponse(
-                status_code=503,
-                content={"detail": "No se pudo conectar con PostgreSQL"},
-            )
-        except psycopg.Error:
-            return JSONResponse(
-                status_code=500,
-                content={"detail": "Error al guardar el reporte en PostgreSQL"},
-            )
-        else:
-            respuesta = "Reporte registrado"
-            guardado = True
-            datos = datos_vacios()
+        if datos["latitud"] is None or datos["longitud"] is None:
+            geo = await geocodificar(datos["ubicacion"])
+            if not geo:
+                respuesta = (
+                    "No pude ubicar esa dirección en el mapa. "
+                    "¿Me das una referencia más específica (barrio, calle y número, "
+                    "o un lugar cercano)? También puedes compartir tu ubicación actual "
+                    "con el botón de ubicación."
+                )
+                completo = False
+            else:
+                datos["latitud"] = geo["lat"]
+                datos["longitud"] = geo["lon"]
+                geo_aproximada = bool(geo.get("aproximada"))
+
+        if completo:
+            try:
+                reporte_id = await asyncio.to_thread(
+                    guardar_reporte, datos, subcategoria_id
+                )
+            except psycopg.OperationalError:
+                return JSONResponse(
+                    status_code=503,
+                    content={"detail": "No se pudo conectar con PostgreSQL"},
+                )
+            except psycopg.Error:
+                return JSONResponse(
+                    status_code=500,
+                    content={"detail": "Error al guardar el reporte en PostgreSQL"},
+                )
+            else:
+                respuesta = (
+                    f"Reporte registrado con el número #{reporte_id}. "
+                    "El equipo municipal lo revisará y se comunicará contigo por teléfono "
+                    "o correo si necesita más información. Te avisaremos cuando cambie el estado. "
+                    "¡Gracias por tu reporte!"
+                )
+                if geo_aproximada:
+                    respuesta += (
+                        " La ubicación se registró de forma aproximada según la dirección."
+                    )
+                guardado = True
+                datos = datos_vacios()
 
     seconds = round(time.perf_counter() - start, 2)
     return {

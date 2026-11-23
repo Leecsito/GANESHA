@@ -14,6 +14,8 @@ CREATE TABLE subcategorias (
     categoria_id INTEGER NOT NULL REFERENCES categorias(id),
     nombre       VARCHAR(60) NOT NULL,
     descripcion  TEXT NOT NULL,
+    urgencia_base VARCHAR(10) NOT NULL DEFAULT 'media'
+                  CHECK (urgencia_base IN ('baja', 'media', 'alta')),
     UNIQUE (categoria_id, nombre)
 );
 
@@ -141,3 +143,50 @@ FROM (VALUES
 ('Otros', 'Otros', 'Solo si el reporte no encaja en ninguna subcategoría anterior.')
 ) AS s(categoria, nombre, descripcion)
 JOIN categorias c ON c.nombre = s.categoria;
+
+-- Urgencia base por subcategoría (la urgencia final la calcula el backend
+-- combinando este valor con la respuesta de riesgo inmediato del ciudadano)
+UPDATE subcategorias s
+SET urgencia_base = 'alta'
+FROM categorias c
+WHERE s.categoria_id = c.id AND c.nombre = 'Riesgos';
+
+UPDATE subcategorias s
+SET urgencia_base = 'baja'
+FROM categorias c
+WHERE s.categoria_id = c.id AND c.nombre IN ('Espacio público', 'Otros');
+
+UPDATE subcategorias
+SET urgencia_base = 'alta'
+WHERE nombre IN (
+    'Tapa faltante',
+    'Colapso de alcantarillado',
+    'Desborde',
+    'Poste caído',
+    'Cables sueltos',
+    'Semáforo dañado',
+    'Descarga al río',
+    'Derrame',
+    'Árbol caído',
+    'Árbol en riesgo',
+    'Perro agresivo'
+);
+
+UPDATE subcategorias
+SET urgencia_base = 'baja'
+WHERE nombre IN (
+    'Falta de barrido',
+    'Maleza',
+    'Poda necesaria',
+    'Parque deteriorado',
+    'Animal callejero',
+    'Comercio informal',
+    'Local con música alta',
+    'Olores',
+    'Ruido',
+    'Vehículo abandonado',
+    'Calle sin asfaltar',
+    'Señalización faltante',
+    'Luminaria dañada',
+    'Otros'
+);
