@@ -6,6 +6,7 @@ import os
 import re
 import time
 import unicodedata
+from datetime import date, timedelta
 from pathlib import Path
 
 import httpx
@@ -42,7 +43,7 @@ DB_CONFIG = {
     "connect_timeout": 5,
 }
 
-# Los prompts legacy se mantienen hasta que la fase 3 conecte /chat al nuevo flujo.
+# Prompts legacy conservados como referencia; /chat usa EXTRACCION_PROMPT y RESPUESTA_PROMPT.
 SYSTEM_PROMPT = (
     "Eres GANESHA, un asistente municipal para registrar reportes ciudadanos de "
     "problemas urbanos y ambientales. "
@@ -136,7 +137,7 @@ RESPUESTA_PROMPT = (
     "Máximo 350 caracteres."
 )
 
-# Salida estructurada que debe devolver Ollama (legacy hasta la fase 3)
+# Esquema legacy conservado como referencia; /chat usa construir_format().
 FORMAT = {
     "type": "object",
     "properties": {
@@ -228,6 +229,7 @@ INTENCIONES = {
     "correccion",
     "emergencia",
     "fuera_de_alcance",
+    "confirmacion_mapa",
     "otro",
 }
 
@@ -254,6 +256,12 @@ CAMPOS_PREGUNTABLES = {
     "riesgo",
     "solicitud",
     "descripcion",
+    "contacto",
+    "otros",
+    "confirmacion",
+    "problema_principal",
+    "clasificacion",
+    "correccion",
 }
 
 CAMPOS = (
@@ -283,8 +291,56 @@ CAMPOS = (
     "fuera_de_alcance",
     "multiples_problemas",
     "otros_confirmado",
+    "alerta_seguridad",
+    "confirmado",
+    "confianza_clasificacion",
+    "requiere_aclaracion",
     "estado_flujo",
 )
+
+ORDEN_URGENCIA = {"baja": 1, "media": 2, "alta": 3}
+LIMITES_INTENTOS = {"cedula": 3, "nombre": 3, "mapa": 99, "contacto": 2}
+NO_SABE_FRASES = (
+    "no se",
+    "no recuerdo",
+    "no me acuerdo",
+    "ni idea",
+    "no estoy seguro",
+    "no estoy segura",
+    "no tengo",
+    "no aplica",
+    "no conozco",
+    "sin dato",
+)
+MESES = {
+    "enero": 1,
+    "febrero": 2,
+    "marzo": 3,
+    "abril": 4,
+    "mayo": 5,
+    "junio": 6,
+    "julio": 7,
+    "agosto": 8,
+    "septiembre": 9,
+    "setiembre": 9,
+    "octubre": 10,
+    "noviembre": 11,
+    "diciembre": 12,
+}
+NUMEROS_TEXTO = {
+    "un": 1,
+    "uno": 1,
+    "una": 1,
+    "dos": 2,
+    "tres": 3,
+    "cuatro": 4,
+    "cinco": 5,
+    "seis": 6,
+    "siete": 7,
+    "ocho": 8,
+    "nueve": 9,
+    "diez": 10,
+}
 
 app = FastAPI(title="GANESHA Ciudadano")
 
@@ -321,6 +377,10 @@ class Datos(BaseModel):
     fuera_de_alcance: bool | None = None
     multiples_problemas: bool | None = None
     otros_confirmado: bool | None = None
+    alerta_seguridad: bool | None = None
+    confirmado: bool | None = None
+    confianza_clasificacion: str | None = None
+    requiere_aclaracion: bool | None = None
     estado_flujo: str | None = None
 
 
@@ -328,6 +388,7 @@ class ChatRequest(BaseModel):
     model: str = "qwen2.5:3b"
     messages: list[Message]
     datos: Datos = Field(default_factory=Datos)
+    evento: str | None = None
 
 
 def texto_limpio(valor) -> str | None:
@@ -409,6 +470,329 @@ def si_no_valido(valor) -> str | None:
     return riesgo_valido(valor)
 
 
+def inferir_riesgo(texto: str) -> str | None:
+    """Infiere peligro inmediato de frases explícitas del relato."""
+    normalizado = normalizar_texto(texto or "")
+    if not normalizado:
+        return None
+    negaciones = (
+        "no hay heridos",
+        "no hay heridas",
+        "sin heridos",
+        "sin heridas",
+        "no hay peligro",
+        "no hay personas atrapadas",
+        "no hay atrapados",
+        "nadie herido",
+        "nadie herida",
+        "no hay fuego",
+        "no hay gas",
+        "no hay cables caidos",
+    )
+    if any(frase in normalizado for frase in negaciones):
+        return "no"
+    positivos = (
+        "herido",
+        "herida",
+        "atrapado",
+        "atrapada",
+        "no puede salir",
+        "cable de alta tension",
+        "cable electrico caido",
+        "cable de luz caido",
+        "cables caidos",
+        "se cayo",
+        "se cae",
+        "casi se cae",
+        "casi cae",
+        "tropez",
+        "mordio",
+        "accidente",
+        "olor a gas",
+        "fuego",
+        "incendio",
+        "humo",
+        "fuga de gas",
+        "peligro",
+        "derrumbe",
+        "agua entrando",
+        "bloquea el paso",
+    )
+    if any(frase in normalizado for frase in positivos):
+        return "si"
+    return None
+
+
+def inferir_bloqueo(texto: str) -> str | None:
+    """Infiere si el problema impide el paso."""
+    normalizado = normalizar_texto(texto or "")
+    if not normalizado:
+        return None
+    if any(
+        frase in normalizado
+        for frase in (
+            "calle cerrada",
+            "via bloqueada",
+            "no se puede pasar",
+            "bloquea el paso",
+            "impiden el paso",
+            "esta cerrada",
+            "no deja pasar",
+        )
+    ):
+        return "si"
+    if any(
+        frase in normalizado
+        for frase in (
+            "se puede pasar",
+            "no esta bloqueada",
+            "no esta bloqueado",
+            "no hay bloqueo",
+            "sin bloqueo",
+            "paso libre",
+            "el paso esta libre",
+        )
+    ):
+        return "no"
+    return None
+
+
+def extraer_afectados_texto(texto: str) -> str | None:
+    """Extrae una cantidad de afectados cuando el relato la menciona."""
+    claves = (
+        "persona",
+        "personas",
+        "vivienda",
+        "viviendas",
+        "casa",
+        "casas",
+        "familia",
+        "familias",
+        "carro",
+        "carros",
+        "vehiculo",
+        "vehiculos",
+        "local",
+        "locales",
+        "cuadra",
+        "barrio",
+        "negocio",
+        "negocios",
+    )
+    for coincidencia in re.finditer(
+        r"(?i)\b(?:afecta a|afectan a|somos|viven|hay)\s+([^.;\n]+)",
+        texto or "",
+    ):
+        valor = coincidencia.group(1).strip()
+        normalizado = normalizar_texto(valor)
+        if re.search(r"\d", normalizado) or any(
+            clave in normalizado for clave in claves
+        ):
+            return valor
+    return None
+
+
+def extraer_grupos_vulnerables_texto(texto: str) -> str | None:
+    """Extrae menciones explícitas de niños, mayores o personas vulnerables."""
+    normalizado = normalizar_texto(texto or "")
+    if not normalizado:
+        return None
+    etiquetas = {
+        "ninos": "niños",
+        "ninas": "niñas",
+        "adultos mayores": "adultos mayores",
+        "personas mayores": "personas mayores",
+        "senora mayor": "adultos mayores",
+        "senor mayor": "adultos mayores",
+        "discapacidad": "personas con discapacidad",
+        "movilidad reducida": "personas con movilidad reducida",
+        "embarazadas": "embarazadas",
+    }
+    encontrados = [
+        etiqueta
+        for termino, etiqueta in etiquetas.items()
+        if termino in normalizado
+    ]
+    if not encontrados:
+        return None
+    if re.search(
+        r"\b(?:no hay|sin)\b[^.;]*(?:ninos|ninas|adultos mayores|"
+        r"discapacidad|embarazadas)",
+        normalizado,
+    ):
+        if not re.search(r"\b(?:pero|aunque)\b", normalizado):
+            return "no"
+    return ", ".join(dict.fromkeys(encontrados))
+
+
+def extraer_solicitud_texto(texto: str) -> str | None:
+    """Extrae una solicitud explícita del ciudadano."""
+    coincidencia = re.search(
+        r"(?i)\b(?:solicito|solicitar|pido|necesito que|quiero que)\s+([^.;]+)",
+        texto or "",
+    )
+    if not coincidencia:
+        return None
+    return texto_limitado(coincidencia.group(1), 300)
+
+
+def solicitud_explicita(texto: str) -> bool:
+    """Detecta si el ciudadano expresó qué solicita al municipio."""
+    normalizado = normalizar_texto(texto or "")
+    if not normalizado:
+        return False
+    marcadores = (
+        "solicito",
+        "solicitar",
+        "solicita",
+        "pido",
+        "necesito que",
+        "quiero que",
+        "que reparen",
+        "que arreglen",
+        "que limpien",
+        "que revisen",
+        "que retiren",
+        "que poden",
+        "que controlen",
+        "que intervengan",
+        "que cambien",
+    )
+    return any(marcador in normalizado for marcador in marcadores)
+
+
+def riesgo_contexto_valido(valor) -> str | None:
+    """Conserva el estado conservador de riesgo no confirmado."""
+    normalizado = normalizar_texto(texto_limpio(valor) or "")
+    if normalizado in ("no determinado", "no_determinado"):
+        return "no_determinado"
+    return riesgo_valido(valor)
+
+
+def bloqueo_contexto_valido(valor) -> str | None:
+    """Normaliza el bloqueo y conserva 'no precisado'."""
+    normalizado = normalizar_texto(texto_limpio(valor) or "")
+    if normalizado == "no precisado":
+        return "no precisado"
+    return si_no_valido(valor)
+
+
+def valor_contexto(valor, maximo: int = 200) -> str | None:
+    """Normaliza un dato de contexto y conserva el sentinel de no precisado."""
+    texto = texto_limitado(valor, maximo)
+    if not texto:
+        return None
+    texto = texto.strip(" .,;")
+    if not texto:
+        return None
+    if normalizar_texto(texto) == "no precisado":
+        return "no precisado"
+    return texto
+
+
+def es_no_sabe(texto: str) -> bool:
+    """Detecta respuestas breves de ignorancia sin confundir un 'no' de sí/no."""
+    normalizado = normalizar_texto(texto or "")
+    if not normalizado or len(normalizado) > 40:
+        return False
+    return any(
+        normalizado == frase or normalizado.startswith(frase + " ")
+        for frase in NO_SABE_FRASES
+    )
+
+
+def limpiar_hecho(texto: str) -> str | None:
+    """Quita muletillas de duda que no aportan al reporte."""
+    texto = re.sub(
+        r"(?i)\bno s[ée]\s+a\s+qu[ée]\s+categor[íi]a\s+pertenece\b[.,;]?",
+        "",
+        texto,
+    )
+    texto = re.sub(
+        r"(?i)\bno s[ée]\s+qu[ée]\s+categor[íi]a\b[.,;]?", "", texto
+    )
+    texto = re.sub(r"(?i)\bno s[ée]\s+clasificar\b[.,;]?", "", texto)
+    texto = re.sub(
+        r"(?i)\b(?:me llamo|mi nombre es|el nombre del reportante es|"
+        r"el nombre de la reportante es|la persona se llama|se llama)\s+[^.]+",
+        "",
+        texto,
+    )
+    texto = re.sub(
+        r"(?i)\b(?:la c[eé]dula|el tel[eé]fono|el correo)\s+(?:es|son)\s+[^.]+",
+        "",
+        texto,
+    )
+    texto = re.sub(
+        r"(?i)\b(?:empez[oó]|comenz[oó]|inici[oó])\s+(?:hace|el|desde)\s+"
+        r"[^.;]*(?:d[ií]a|semana|mes|a[nñ]o)[^.;]*",
+        "",
+        texto,
+    )
+    texto = re.sub(
+        r"(?i)\b(?:desde\s+)?hace\s+"
+        r"(?:\d+|un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s+"
+        r"(?:d[ií]as?|semanas?|meses?|a[nñ]os?)\b[.,;]?",
+        "",
+        texto,
+    )
+    texto = re.sub(
+        r"(?i)\b(?:hoy|ayer|anteayer|esta semana|la semana pasada|"
+        r"este mes|el mes pasado)\b",
+        "",
+        texto,
+    )
+    texto = " ".join(texto.split()).strip(" .,;")
+    return texto or None
+
+
+def hecho_contextual(hecho: str) -> bool:
+    """Indica si el hecho ya está cubierto por los campos de contexto."""
+    normalizado = normalizar_texto(hecho or "")
+    if not normalizado:
+        return True
+    if normalizado in (
+        "hoy",
+        "ayer",
+        "anteayer",
+        "esta semana",
+        "la semana pasada",
+        "este mes",
+        "el mes pasado",
+    ):
+        return True
+    frases = (
+        "no hay heridos",
+        "sin heridos",
+        "no hay heridas",
+        "sin heridas",
+        "no hay ninos",
+        "sin ninos",
+        "no hay ninas",
+        "sin ninas",
+        "no hay adultos mayores",
+        "sin adultos mayores",
+        "no hay personas vulnerables",
+        "no esta bloqueado",
+        "el paso no esta bloqueado",
+        "no esta bloqueada",
+    )
+    if any(frase in normalizado for frase in frases):
+        return True
+    if normalizado.startswith(
+        (
+            "afecta a ",
+            "solicito ",
+            "solicitar ",
+            "pido ",
+            "necesito que ",
+            "quiero que ",
+        )
+    ):
+        return True
+    return False
+
+
 def normalizar_hechos(valor) -> list[str]:
     """Limpia, deduplica y limita la lista de hechos del relato."""
     if not isinstance(valor, list):
@@ -418,6 +802,9 @@ def normalizar_hechos(valor) -> list[str]:
     for item in valor:
         texto = texto_limitado(item, 300)
         if not texto:
+            continue
+        texto = limpiar_hecho(texto)
+        if not texto or es_no_sabe(texto):
             continue
         clave = normalizar_texto(texto)
         if not clave or clave in vistos:
@@ -478,6 +865,69 @@ def calcular_urgencia(base: str | None, riesgo: str | None) -> str | None:
     return None
 
 
+def estimar_afectados(valor) -> bool:
+    """Estima si el relato indica varios afectados."""
+    normalizado = normalizar_texto(valor or "")
+    if not normalizado or "no precisado" in normalizado:
+        return False
+    numeros = [int(numero) for numero in re.findall(r"\d+", normalizado)]
+    if any(numero >= 2 for numero in numeros):
+        return True
+    frases = (
+        "varios",
+        "varias",
+        "muchos",
+        "muchas",
+        "toda la cuadra",
+        "todo el barrio",
+        "los vecinos",
+        "las familias",
+        "varias familias",
+        "varios carros",
+        "varias casas",
+        "varios locales",
+    )
+    return any(frase in normalizado for frase in frases)
+
+
+def hay_grupos_vulnerables(valor) -> bool:
+    """Indica si el contexto menciona personas que requieren atención especial."""
+    normalizado = normalizar_texto(valor or "")
+    if not normalizado:
+        return False
+    if normalizado in ("no", "ninguno", "ninguna", "no precisado", "no se"):
+        return False
+    if normalizado.startswith(("no hay ", "sin ")):
+        return False
+    return True
+
+
+def evaluar_urgencia(
+    base: str | None, datos: dict, forzar_alta: bool = False
+) -> str | None:
+    """Calcula la urgencia con la base y el contexto; nunca rebaja la base."""
+    if base not in ("baja", "media", "alta"):
+        if not forzar_alta:
+            return None
+        urgencia = "alta"
+    else:
+        urgencia = base
+
+    if forzar_alta or datos.get("riesgo") == "si":
+        return "alta"
+
+    if datos.get("riesgo") == "no_determinado":
+        urgencia = "media" if ORDEN_URGENCIA[urgencia] < 2 else urgencia
+    if hay_grupos_vulnerables(datos.get("grupos_vulnerables")):
+        urgencia = "media" if ORDEN_URGENCIA[urgencia] < 2 else urgencia
+    if estimar_afectados(datos.get("afectados")):
+        urgencia = "media" if ORDEN_URGENCIA[urgencia] < 2 else urgencia
+    if datos.get("bloqueo") == "si":
+        urgencia = "media" if ORDEN_URGENCIA[urgencia] < 2 else urgencia
+
+    return urgencia
+
+
 def coordenada(valor, limite: int) -> float | None:
     """Convierte una coordenada a número y valida su rango."""
     if valor is None or isinstance(valor, bool):
@@ -513,6 +963,9 @@ def datos_vacios() -> dict:
             "fuera_de_alcance": False,
             "multiples_problemas": False,
             "otros_confirmado": False,
+            "alerta_seguridad": False,
+            "confirmado": False,
+            "requiere_aclaracion": False,
         }
     )
     return datos
@@ -859,6 +1312,20 @@ def puntuar_subcategoria(opcion: dict, texto_norm: str) -> float:
     return round(puntaje, 2)
 
 
+def buscar_opcion(
+    catalogo: dict, categoria: str | None, subcategoria: str | None
+) -> dict | None:
+    """Busca la opción canónica de una categoría/subcategoría."""
+    sub_norm = _canonico_por_sinonimo(normalizar_texto(subcategoria or ""))
+    if not sub_norm:
+        return None
+    cat_norm = normalizar_texto(categoria or "")
+    for opcion in catalogo["subcategorias"].get(sub_norm, []):
+        if not cat_norm or opcion["categoria_norm"] == cat_norm:
+            return opcion
+    return None
+
+
 def clasificar_local(catalogo: dict, texto: str) -> list[dict]:
     """Devuelve las subcategorías que mejor coinciden con el relato."""
     texto_norm = normalizar_texto(texto or "")
@@ -931,9 +1398,38 @@ def decidir_clasificacion(
 
     if sub_modelo:
         mejor = candidatos[0] if candidatos else None
-        confianza = "alta"
-        if mejor and mejor["subcategoria"] != sub_modelo and mejor["puntaje"] >= 5:
-            confianza = "media"
+        opcion_modelo = buscar_opcion(catalogo, cat_modelo, sub_modelo)
+        puntaje_modelo = (
+            puntuar_subcategoria(opcion_modelo, normalizar_texto(texto_usuario))
+            if opcion_modelo
+            else 0.0
+        )
+        if (
+            mejor
+            and mejor["subcategoria"] != sub_modelo
+            and mejor["puntaje"] >= 5
+            and mejor["puntaje"] >= puntaje_modelo
+        ):
+            return {
+                "categoria": mejor["categoria"],
+                "subcategoria": mejor["subcategoria"],
+                "subcategoria_id": mejor["subcategoria_id"],
+                "confianza": "alta" if mejor["puntaje"] >= 6 else "media",
+                "requiere_aclaracion": False,
+                "motivo": "conflicto_local",
+                "candidatos": candidatos[:3],
+            }
+        if not mejor and puntaje_modelo <= 0:
+            return {
+                "categoria": previos.get("categoria"),
+                "subcategoria": previos.get("subcategoria"),
+                "subcategoria_id": None,
+                "confianza": "baja",
+                "requiere_aclaracion": True,
+                "motivo": "modelo_sin_respaldo",
+                "candidatos": candidatos[:3],
+            }
+        confianza = "alta" if puntaje_modelo > 0 or mejor else "media"
         return {
             "categoria": cat_modelo,
             "subcategoria": sub_modelo,
@@ -1054,12 +1550,12 @@ def normalizar_previos(datos: Datos, catalogo: dict) -> dict:
         "categoria": texto_limpio(datos.categoria),
         "subcategoria": texto_limpio(datos.subcategoria),
         "ubicacion": texto_limpio(datos.ubicacion),
-        "afectados": texto_limitado(datos.afectados, 160),
-        "desde_cuando": texto_limitado(datos.desde_cuando, 100),
-        "grupos_vulnerables": texto_limitado(datos.grupos_vulnerables, 200),
-        "bloqueo": si_no_valido(datos.bloqueo),
-        "solicitud": texto_limitado(datos.solicitud, 300),
-        "riesgo": riesgo_valido(datos.riesgo),
+        "afectados": valor_contexto(datos.afectados, 160),
+        "desde_cuando": valor_contexto(datos.desde_cuando, 100),
+        "grupos_vulnerables": valor_contexto(datos.grupos_vulnerables, 200),
+        "bloqueo": bloqueo_contexto_valido(datos.bloqueo),
+        "solicitud": valor_contexto(datos.solicitud, 300),
+        "riesgo": riesgo_contexto_valido(datos.riesgo),
         "urgencia": None,
         "descripcion": texto_limpio(datos.descripcion),
         "latitud": coordenada(datos.latitud, 90),
@@ -1075,6 +1571,12 @@ def normalizar_previos(datos: Datos, catalogo: dict) -> dict:
         "fuera_de_alcance": bool(datos.fuera_de_alcance),
         "multiples_problemas": bool(datos.multiples_problemas),
         "otros_confirmado": bool(datos.otros_confirmado),
+        "alerta_seguridad": bool(datos.alerta_seguridad),
+        "confirmado": bool(datos.confirmado),
+        "confianza_clasificacion": opcion_permitida(
+            datos.confianza_clasificacion, {"alta", "media", "baja"}
+        ),
+        "requiere_aclaracion": bool(datos.requiere_aclaracion),
         "estado_flujo": opcion_permitida(datos.estado_flujo, ESTADOS_FLUJO),
     }
 
@@ -1102,9 +1604,1050 @@ def normalizar_previos(datos: Datos, catalogo: dict) -> dict:
         previos["longitud"] = None
 
     base = base_urgencia(catalogo, previos["categoria"], previos["subcategoria"])
-    previos["urgencia"] = calcular_urgencia(base, previos["riesgo"])
+    previos["urgencia"] = evaluar_urgencia(
+        base, previos, forzar_alta=previos["alerta_seguridad"]
+    )
 
     return previos
+
+
+def nombre_desde_texto(valor) -> str | None:
+    """Extrae un nombre completo de una respuesta o de una frase del relato."""
+    texto = texto_limpio(valor)
+    if not texto:
+        return None
+    coincidencia = re.search(
+        r"(?i)\b(?:me llamo|mi nombre es|el ciudadano se llama|"
+        r"la ciudadana se llama|el nombre del reportante es|"
+        r"el nombre de la reportante es|la persona se llama|se llama)\s+(.+)$",
+        texto,
+    )
+    if coincidencia:
+        texto = coincidencia.group(1)
+    else:
+        texto = re.sub(r"^(?:soy|yo soy)\s+", "", texto, flags=re.I)
+    texto = re.split(r"\s+y\s+", texto, maxsplit=1, flags=re.I)[0]
+    texto = re.sub(r"[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ' .-]", "", texto).strip(" .,;")
+    if len(texto) < 2 or len(texto.split()) > 6:
+        return None
+    if texto.lower().startswith(("de ", "del ", "el ", "la ", "los ", "las ", "un ", "una ")):
+        return None
+    normalizado = normalizar_texto(texto)
+    if normalizado in ("no", "si", "ninguno", "ninguna", "no se", "no precisado"):
+        return None
+    if any(
+        frase in normalizado
+        for frase in (
+            "no quiero",
+            "prefiero no",
+            "sin nombre",
+            "no doy",
+            "no voy a dar",
+        )
+    ):
+        return None
+    if not re.search(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]", texto):
+        return None
+    return texto_limitado(texto, 100)
+
+
+def nombre_completo(valor) -> bool:
+    """Exige al menos nombre y apellido para el reporte."""
+    texto = texto_limpio(valor)
+    return bool(texto and len(texto.split()) >= 2)
+
+
+def es_relato(texto: str) -> bool:
+    """Indica si un mensaje parece un relato y no una respuesta corta."""
+    normalizado = normalizar_texto(texto or "")
+    if not normalizado or len(normalizado) < 12:
+        return False
+    if "?" in (texto or "") or es_no_sabe(texto):
+        return False
+    return normalizado not in (
+        "si",
+        "no",
+        "ok",
+        "dale",
+        "gracias",
+        "correcto",
+        "de acuerdo",
+    )
+
+
+def unir_hechos(
+    previos: list[str] | None,
+    nuevos: list[str] | None,
+    texto_extra: str | None = None,
+    agregar_texto: bool = False,
+) -> list[str]:
+    """Fusiona hechos sin duplicados y conserva el orden."""
+    hechos = normalizar_hechos(list(previos or []) + list(nuevos or []))
+    if agregar_texto and texto_extra and not es_no_sabe(texto_extra):
+        hechos = normalizar_hechos(hechos + [texto_extra])
+    return hechos
+
+
+def _numero_texto(valor: str) -> int | None:
+    valor = normalizar_texto(valor or "")
+    if valor.isdigit():
+        return int(valor)
+    return NUMEROS_TEXTO.get(valor)
+
+
+def normalizar_fecha_inicio(valor) -> str:
+    """Convierte fechas relativas a una fecha absoluta dd/mm/aaaa."""
+    texto = texto_limpio(valor)
+    if not texto or es_no_sabe(texto):
+        return "no precisado"
+
+    hoy = date.today()
+
+    coincidencia = re.search(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b", texto)
+    if coincidencia:
+        dia, mes, anio = (int(parte) for parte in coincidencia.groups())
+        try:
+            return date(anio, mes, dia).strftime("%d/%m/%Y")
+        except ValueError:
+            return "no precisado"
+
+    coincidencia = re.search(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b", texto)
+    if coincidencia:
+        anio, mes, dia = (int(parte) for parte in coincidencia.groups())
+        try:
+            return date(anio, mes, dia).strftime("%d/%m/%Y")
+        except ValueError:
+            return "no precisado"
+
+    normalizado = normalizar_texto(texto)
+    coincidencia = re.search(
+        r"\b(\d{1,2}) de ([a-z]+)(?: de (\d{4}))?\b", normalizado
+    )
+    if coincidencia:
+        dia = int(coincidencia.group(1))
+        mes = MESES.get(coincidencia.group(2))
+        anio = int(coincidencia.group(3)) if coincidencia.group(3) else hoy.year
+        if mes:
+            try:
+                fecha = date(anio, mes, dia)
+                if not coincidencia.group(3) and fecha > hoy:
+                    fecha = fecha.replace(year=hoy.year - 1)
+                return fecha.strftime("%d/%m/%Y")
+            except ValueError:
+                return "no precisado"
+
+    if "anteayer" in normalizado:
+        return (hoy - timedelta(days=2)).strftime("%d/%m/%Y")
+    if re.search(r"\bayer\b", normalizado):
+        return (hoy - timedelta(days=1)).strftime("%d/%m/%Y")
+    if re.search(r"\bhoy\b", normalizado):
+        return hoy.strftime("%d/%m/%Y")
+
+    coincidencia = re.search(
+        r"hace\s+(\d+|un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)"
+        r"\s+(dia|dias|semana|semanas|mes|meses|ano|anos)",
+        normalizado,
+    )
+    if coincidencia:
+        cantidad = _numero_texto(coincidencia.group(1))
+        unidad = coincidencia.group(2)
+        if cantidad:
+            if unidad.startswith("dia"):
+                dias = cantidad
+            elif unidad.startswith("semana"):
+                dias = cantidad * 7
+            elif unidad.startswith("mes"):
+                dias = cantidad * 30
+            else:
+                dias = cantidad * 365
+            return (hoy - timedelta(days=dias)).strftime("%d/%m/%Y")
+
+    if "la semana pasada" in normalizado:
+        return (hoy - timedelta(days=7)).strftime("%d/%m/%Y")
+    if "esta semana" in normalizado:
+        return (hoy - timedelta(days=hoy.weekday())).strftime("%d/%m/%Y")
+    if "el mes pasado" in normalizado:
+        primer_dia = date(hoy.year, hoy.month, 1)
+        anterior = primer_dia - timedelta(days=1)
+        return date(anterior.year, anterior.month, 1).strftime("%d/%m/%Y")
+    if "este mes" in normalizado:
+        return date(hoy.year, hoy.month, 1).strftime("%d/%m/%Y")
+
+    return "no precisado"
+
+
+def tercera_persona(texto: str) -> str:
+    """Convierte referencias en primera persona a una redacción impersonal."""
+    texto = re.sub(r"\bmi\b", "su", texto, flags=re.I)
+    texto = re.sub(r"\bmis\b", "sus", texto, flags=re.I)
+    texto = re.sub(r"\byo\b", "", texto, flags=re.I)
+    return " ".join(texto.split())
+
+
+def redactar_descripcion(datos: dict) -> str | None:
+    """Redacta la descripción oficial con los hechos y el contexto recogidos."""
+    hechos = []
+    for hecho in datos.get("hechos") or []:
+        limpio = limpiar_hecho(hecho)
+        if (
+            limpio
+            and not es_no_sabe(limpio)
+            and not hecho_contextual(limpio)
+            and len(limpio) >= 5
+        ):
+            hechos.append(limpio)
+    if not hechos:
+        return None
+
+    relato = tercera_persona(
+        "; ".join(hecho.strip(" .") for hecho in hechos)
+    ).strip(" .")
+    if len(relato) < 10:
+        return None
+    if relato and not relato.endswith((".", "!", "?")):
+        relato += "."
+
+    ubicacion = texto_limpio(datos.get("ubicacion"))
+    if not ubicacion or normalizar_texto(ubicacion) == "no precisado":
+        if en_riobamba(datos.get("latitud"), datos.get("longitud")):
+            ubicacion = "el punto marcado en el mapa"
+        else:
+            ubicacion = "una ubicación no precisada"
+
+    fecha_inicio = normalizar_fecha_inicio(datos.get("desde_cuando"))
+    if fecha_inicio == "no precisado":
+        inicio = "No se precisó la fecha de inicio."
+    else:
+        inicio = f"El problema comenzó el {fecha_inicio}."
+
+    afectados = texto_limpio(datos.get("afectados"))
+    normal_afectados = normalizar_texto(afectados or "")
+    if not afectados or normal_afectados == "no precisado":
+        afecta = "No se precisó el número de afectados."
+    elif normal_afectados in ("no", "ninguno", "ninguna", "no hay"):
+        afecta = "No se reportaron personas o bienes afectados."
+    else:
+        afecta = f"Afecta a: {afectados}."
+
+    vulnerables = texto_limpio(datos.get("grupos_vulnerables"))
+    normal_vulnerables = normalizar_texto(vulnerables or "")
+    if not vulnerables or normal_vulnerables == "no precisado":
+        vulnerabilidad = "No se precisó si hay personas vulnerables."
+    elif not hay_grupos_vulnerables(vulnerables):
+        vulnerabilidad = "No se reportaron personas vulnerables."
+    else:
+        vulnerabilidad = f"Se reportan personas vulnerables: {vulnerables}."
+
+    riesgo = datos.get("riesgo")
+    if riesgo == "si":
+        peligro = "Se reporta peligro inmediato para personas, vehículos o viviendas."
+    elif riesgo == "no":
+        peligro = "No se reporta peligro inmediato."
+    elif riesgo == "no_determinado":
+        peligro = "No se pudo confirmar si existe peligro inmediato."
+    else:
+        peligro = "No se precisó si existe peligro inmediato."
+
+    bloqueo = datos.get("bloqueo")
+    if bloqueo == "si":
+        paso = "El problema bloquea el paso de vehículos o personas."
+    elif bloqueo == "no":
+        paso = "El paso no está bloqueado."
+    else:
+        paso = "No se precisó si el paso está bloqueado."
+
+    solicitud = texto_limpio(datos.get("solicitud"))
+    normal_solicitud = normalizar_texto(solicitud or "")
+    if not solicitud or normal_solicitud == "no precisado":
+        peticion = "Se solicita la revisión y atención del caso."
+    elif normal_solicitud in ("no", "ninguno", "ninguna", "no hay"):
+        peticion = "No se precisó una solicitud concreta."
+    else:
+        peticion = f"Se solicita: {solicitud}."
+
+    partes = [
+        f"Reporte recibido el {date.today().strftime('%d/%m/%Y')}.",
+        f"El ciudadano informa: {relato}",
+        f"Ocurre en {ubicacion}.",
+        inicio,
+        afecta,
+        vulnerabilidad,
+        peligro,
+        paso,
+        peticion,
+    ]
+
+    if en_riobamba(datos.get("latitud"), datos.get("longitud")):
+        partes.append(
+            "Punto marcado: "
+            f"{datos['latitud']:.5f}, {datos['longitud']:.5f}."
+        )
+
+    return " ".join(partes)
+
+
+def descripcion_util(descripcion: str | None) -> bool:
+    """Comprueba que la descripción final sea útil y no una no-respuesta."""
+    texto = texto_limpio(descripcion)
+    if not texto or len(texto) < 80:
+        return False
+    if texto.endswith("?"):
+        return False
+    normalizado = normalizar_texto(texto)
+    frases_invalidas = (
+        "no se a que categoria",
+        "no se que categoria",
+        "ayudame a clasificar",
+        "no entiendo",
+    )
+    return not any(frase in normalizado for frase in frases_invalidas)
+
+
+def resumen_confirmacion(datos: dict) -> str:
+    """Resumen breve y natural para pedir confirmación antes de guardar."""
+    hechos = [
+        hecho
+        for hecho in datos.get("hechos") or []
+        if hecho and not es_no_sabe(hecho) and not hecho_contextual(hecho)
+    ]
+    relato = (
+        tercera_persona("; ".join(hecho.strip(" .") for hecho in hechos)).strip(" .")
+        or "el problema que me contaste"
+    )
+    if len(relato) > 140:
+        relato = relato[:137].rstrip() + "..."
+    ubicacion = texto_limpio(datos.get("ubicacion")) or "el punto marcado en el mapa"
+    if normalizar_texto(ubicacion) == "no precisado":
+        ubicacion = "el punto marcado en el mapa"
+    fecha = normalizar_fecha_inicio(datos.get("desde_cuando"))
+    desde = "una fecha no precisada" if fecha == "no precisado" else f"el {fecha}"
+    return (
+        f"Voy a registrar: {relato}. Ocurre en {ubicacion}, desde {desde}. "
+        "¿Está correcto?"
+    )
+
+
+def pregunta_riesgo(datos: dict, intento: int = 0) -> str:
+    """Pregunta concreta de peligro, adaptada al tipo de problema."""
+    categoria = normalizar_texto(datos.get("categoria") or "")
+    subcategoria = normalizar_texto(datos.get("subcategoria") or "")
+    if intento:
+        return (
+            "Para estar seguros: ¿hay alguna persona herida, atrapada o en "
+            "peligro ahora mismo?"
+        )
+    if "vias" in categoria or subcategoria in ("bache", "hundimiento", "socavon"):
+        return "¿Alguien se cayó o algún vehículo se dañó por ese hueco?"
+    if "agua" in categoria or "alcantarillado" in categoria:
+        return "¿El agua está entrando a las casas o hay riesgo de que alguien caiga?"
+    if "areas verdes" in categoria or "arbol" in subcategoria:
+        return "¿El árbol está cerca de una casa, de cables o de personas?"
+    if "alumbrado" in categoria or "cable" in subcategoria:
+        return "¿Hay cables caídos o alguien en peligro por la falta de luz?"
+    if "riesgos" in categoria:
+        return "¿Hay personas heridas, atrapadas o viviendas en peligro ahora?"
+    if "animales" in categoria or "perro" in subcategoria:
+        return "¿El animal está amenazando o ha mordido a alguien?"
+    return "¿Hay alguna persona herida, atrapada o en peligro inmediato?"
+
+
+def es_respuesta_si(texto: str) -> bool:
+    normalizado = normalizar_texto(texto or "")
+    afirmaciones = (
+        "si",
+        "claro",
+        "de acuerdo",
+        "ok",
+        "dale",
+        "correcto",
+        "asi es",
+        "por favor",
+        "adelante",
+        "registralo",
+        "registra",
+    )
+    return any(
+        normalizado == frase or normalizado.startswith(frase + " ")
+        for frase in afirmaciones
+    )
+
+
+def es_respuesta_no(texto: str) -> bool:
+    normalizado = normalizar_texto(texto or "")
+    negaciones = (
+        "no",
+        "nop",
+        "no gracias",
+        "mejor no",
+        "cancelar",
+        "cancela",
+        "no quiero",
+        "no por ahora",
+    )
+    return any(
+        normalizado == frase or normalizado.startswith(frase + " ")
+        for frase in negaciones
+    )
+
+
+def campo_satisfecho(campo: str, datos: dict) -> bool:
+    """Indica si el campo pendiente ya tiene un valor aceptable."""
+    if campo == "cedula":
+        return bool(datos.get("cedula"))
+    if campo == "nombre":
+        return nombre_completo(datos.get("nombre"))
+    if campo == "ubicacion":
+        return bool(datos.get("ubicacion"))
+    if campo == "mapa":
+        return en_riobamba(datos.get("latitud"), datos.get("longitud"))
+    if campo in ("desde_cuando", "afectados", "grupos_vulnerables", "solicitud"):
+        return bool(datos.get(campo))
+    if campo == "riesgo":
+        return datos.get("riesgo") in ("si", "no", "no_determinado")
+    if campo == "bloqueo":
+        return datos.get("bloqueo") in ("si", "no", "no precisado")
+    if campo in ("descripcion", "problema_principal"):
+        return bool(datos.get("hechos"))
+    if campo == "otros":
+        return bool(datos.get("otros_confirmado"))
+    if campo == "confirmacion":
+        return bool(datos.get("confirmado"))
+    if campo in ("contacto", "correccion", "clasificacion"):
+        return False
+    return bool(datos.get(campo))
+
+
+def combinar_estado(
+    catalogo: dict,
+    previos: dict,
+    extraido: dict,
+    texto_usuario: str,
+    cable_alta_tension: bool = False,
+) -> dict:
+    """Mezcla la extracción con el estado previo y las respuestas pendientes."""
+    datos = dict(previos)
+    pendiente = previos.get("pregunta_pendiente")
+    no_sabe = es_no_sabe(texto_usuario)
+    extraido = extraido or {}
+
+    cedula_nueva = cedula_valida(extraido.get("cedula"))
+    if pendiente == "cedula" and not no_sabe:
+        cedula_nueva = cedula_valida(texto_usuario) or cedula_nueva
+    if not cedula_nueva:
+        coincidencia = re.search(r"\b\d{10}\b", texto_usuario or "")
+        if coincidencia:
+            cedula_nueva = cedula_valida(coincidencia.group())
+    datos["cedula"] = cedula_nueva or previos["cedula"]
+
+    nombre_modelo = nombre_desde_texto(extraido.get("nombre"))
+    nombre_texto = nombre_desde_texto(texto_usuario)
+    if nombre_texto and (
+        not nombre_modelo or nombre_completo(nombre_texto) or pendiente == "nombre"
+    ):
+        nombre_nuevo = nombre_texto
+    else:
+        nombre_nuevo = nombre_modelo
+    if nombre_nuevo and (
+        nombre_completo(nombre_nuevo) or not nombre_completo(previos["nombre"])
+    ):
+        datos["nombre"] = nombre_nuevo
+    else:
+        datos["nombre"] = previos["nombre"]
+
+    telefono_nuevo = telefono_valido(extraido.get("telefono"))
+    correo_nuevo = correo_valido(extraido.get("correo"))
+    if pendiente == "contacto" and not no_sabe:
+        telefono_nuevo = telefono_nuevo or telefono_valido(texto_usuario)
+        correo_nuevo = correo_nuevo or correo_valido(texto_usuario)
+    datos["telefono"] = telefono_nuevo or previos["telefono"]
+    datos["correo"] = correo_nuevo or previos["correo"]
+
+    ubicacion_nueva = texto_limitado(extraido.get("ubicacion"), 300)
+    if pendiente == "ubicacion" and not no_sabe:
+        ubicacion_nueva = ubicacion_nueva or texto_limitado(texto_usuario, 300)
+    if ubicacion_nueva:
+        ubicacion_nueva = ubicacion_nueva.strip(" .,;")
+    datos["ubicacion"] = ubicacion_nueva or previos["ubicacion"]
+
+    for campo, normalizador in (
+        ("afectados", valor_contexto),
+        ("desde_cuando", valor_contexto),
+        ("grupos_vulnerables", valor_contexto),
+        ("solicitud", valor_contexto),
+    ):
+        valor_extraido = extraido.get(campo)
+        valor = None if es_no_sabe(valor_extraido or "") else normalizador(valor_extraido)
+        if pendiente == campo and not no_sabe:
+            valor = normalizador(texto_usuario) or valor
+        datos[campo] = valor or previos[campo]
+
+    for campo, normalizador in (
+        ("bloqueo", bloqueo_contexto_valido),
+        ("riesgo", riesgo_valido),
+    ):
+        valor = normalizador(extraido.get(campo))
+        if pendiente == campo and not no_sabe:
+            valor = normalizador(texto_usuario) or valor
+        if not valor and campo == "riesgo":
+            valor = inferir_riesgo(texto_usuario)
+        if not valor and campo == "bloqueo":
+            valor = inferir_bloqueo(texto_usuario)
+        datos[campo] = valor or previos[campo]
+
+    if not datos.get("afectados"):
+        datos["afectados"] = extraer_afectados_texto(texto_usuario)
+    if not datos.get("grupos_vulnerables"):
+        datos["grupos_vulnerables"] = extraer_grupos_vulnerables_texto(
+            texto_usuario
+        )
+    if not datos.get("desde_cuando"):
+        fecha = normalizar_fecha_inicio(texto_usuario)
+        if fecha != "no precisado":
+            datos["desde_cuando"] = fecha
+    if not datos.get("bloqueo"):
+        datos["bloqueo"] = inferir_bloqueo(texto_usuario)
+
+    if (
+        pendiente != "solicitud"
+        and not solicitud_explicita(texto_usuario)
+    ):
+        datos["solicitud"] = previos["solicitud"]
+    if not datos.get("solicitud"):
+        datos["solicitud"] = extraer_solicitud_texto(texto_usuario)
+
+    if pendiente == "otros":
+        if es_respuesta_si(texto_usuario):
+            datos["otros_confirmado"] = True
+        elif es_respuesta_no(texto_usuario):
+            datos["otros_confirmado"] = False
+    if pendiente == "confirmacion":
+        if es_respuesta_si(texto_usuario):
+            datos["confirmado"] = True
+        elif es_respuesta_no(texto_usuario):
+            datos["confirmado"] = False
+
+    if pendiente == "problema_principal":
+        if texto_usuario.strip():
+            datos["hechos"] = [texto_usuario.strip()]
+            datos["multiples_problemas"] = False
+    else:
+        nuevos = extraido.get("hechos")
+        if not isinstance(nuevos, list):
+            nuevos = []
+        agregar_texto = bool(
+            (pendiente == "descripcion" and not no_sabe)
+            or (
+                not previos.get("hechos")
+                and not nuevos
+                and pendiente is None
+                and es_relato(texto_usuario)
+            )
+        )
+        datos["hechos"] = unir_hechos(
+            previos.get("hechos"), nuevos, texto_usuario, agregar_texto
+        )
+        datos["multiples_problemas"] = bool(
+            extraido.get("multiples_problemas") or previos.get("multiples_problemas")
+        )
+
+    datos["intencion"] = (
+        opcion_permitida(extraido.get("intencion"), INTENCIONES)
+        or previos.get("intencion")
+        or "reporte"
+    )
+    datos["alerta_seguridad"] = bool(
+        previos.get("alerta_seguridad") or cable_alta_tension
+    )
+    if pendiente == "correccion" or datos.get("intencion") == "correccion":
+        datos["confirmado"] = False
+    datos["emergencia"] = False
+    datos["fuera_de_alcance"] = False
+    return datos
+
+
+def actualizar_pendientes(
+    datos: dict, previos: dict, texto_usuario: str
+) -> dict:
+    """Actualiza intentos y cierra o mantiene la pregunta pendiente."""
+    pendiente = previos.get("pregunta_pendiente")
+    if not pendiente:
+        return datos
+
+    datos["pregunta_pendiente"] = None
+    preguntados = list(datos.get("campos_preguntados") or [])
+    intentos = dict(datos.get("intentos") or {})
+
+    if pendiente == "contacto":
+        if pendiente not in preguntados:
+            preguntados.append(pendiente)
+        datos["campos_preguntados"] = preguntados
+        return datos
+
+    if pendiente == "correccion":
+        if pendiente not in preguntados:
+            preguntados.append(pendiente)
+        datos["campos_preguntados"] = preguntados
+        return datos
+
+    if pendiente == "otros":
+        if datos.get("otros_confirmado"):
+            if pendiente not in preguntados:
+                preguntados.append(pendiente)
+            datos["campos_preguntados"] = preguntados
+            return datos
+        if es_respuesta_no(texto_usuario):
+            datos["estado_flujo"] = "fuera_de_alcance"
+            if pendiente not in preguntados:
+                preguntados.append(pendiente)
+            datos["campos_preguntados"] = preguntados
+            return datos
+        intentos[pendiente] = intentos.get(pendiente, 0) + 1
+        datos["intentos"] = intentos
+        if intentos[pendiente] >= 2:
+            datos["estado_flujo"] = "fuera_de_alcance"
+            if pendiente not in preguntados:
+                preguntados.append(pendiente)
+            datos["campos_preguntados"] = preguntados
+        else:
+            datos["pregunta_pendiente"] = pendiente
+        return datos
+
+    if pendiente == "confirmacion":
+        if datos.get("confirmado"):
+            if pendiente not in preguntados:
+                preguntados.append(pendiente)
+            datos["campos_preguntados"] = preguntados
+            return datos
+        if es_respuesta_no(texto_usuario):
+            if pendiente not in preguntados:
+                preguntados.append(pendiente)
+            datos["campos_preguntados"] = preguntados
+            datos["pregunta_pendiente"] = "correccion"
+            return datos
+        intentos[pendiente] = intentos.get(pendiente, 0) + 1
+        datos["intentos"] = intentos
+        if intentos[pendiente] >= 2:
+            datos["pregunta_pendiente"] = "correccion"
+        else:
+            datos["pregunta_pendiente"] = pendiente
+        return datos
+
+    if campo_satisfecho(pendiente, datos):
+        if pendiente not in preguntados:
+            preguntados.append(pendiente)
+        datos["campos_preguntados"] = preguntados
+        return datos
+
+    intentos[pendiente] = intentos.get(pendiente, 0) + 1
+    datos["intentos"] = intentos
+    limite = LIMITES_INTENTOS.get(pendiente, 2)
+
+    if intentos[pendiente] >= limite:
+        if pendiente == "riesgo":
+            datos["riesgo"] = "no_determinado"
+        elif pendiente == "bloqueo":
+            datos["bloqueo"] = "no precisado"
+        elif pendiente in ("desde_cuando", "afectados", "grupos_vulnerables", "solicitud", "ubicacion"):
+            datos[pendiente] = "no precisado"
+        elif pendiente in ("cedula", "nombre"):
+            datos["estado_flujo"] = "cancelado"
+        elif pendiente == "descripcion":
+            if intentos[pendiente] >= 3:
+                datos["estado_flujo"] = "cancelado"
+            else:
+                datos["pregunta_pendiente"] = pendiente
+                return datos
+        elif pendiente == "mapa":
+            datos["pregunta_pendiente"] = pendiente
+            return datos
+        elif pendiente == "problema_principal":
+            datos["pregunta_pendiente"] = pendiente
+            return datos
+        if pendiente not in preguntados:
+            preguntados.append(pendiente)
+        datos["campos_preguntados"] = preguntados
+        return datos
+
+    datos["pregunta_pendiente"] = pendiente
+    return datos
+
+
+def siguiente_pregunta(datos: dict, catalogo: dict) -> tuple[str, str] | None:
+    """Elige una sola pregunta, en orden natural y sin campos técnicos."""
+    if datos.get("estado_flujo") in (
+        "cancelado",
+        "derivado_emergencia",
+        "fuera_de_alcance",
+        "guardado",
+    ):
+        return None
+
+    pendiente = datos.get("pregunta_pendiente")
+    if pendiente:
+        intento = int((datos.get("intentos") or {}).get(pendiente, 0))
+        if pendiente == "cedula":
+            texto = (
+                "Para registrar el reporte necesito tu cédula. ¿Me la compartes, por favor?"
+                if intento == 0
+                else "La cédula es necesaria para registrar el reporte. ¿Me la escribes de nuevo?"
+            )
+            return pendiente, texto
+        if pendiente == "nombre":
+            texto = (
+                "¿Cuál es tu nombre completo?"
+                if intento == 0
+                else "¿Me confirmas tu nombre completo, por favor?"
+            )
+            return pendiente, texto
+        if pendiente == "ubicacion":
+            texto = (
+                "¿Dónde ocurre? Puedes darme una calle, un sector o una referencia."
+                if intento == 0
+                else "Si no sabes la dirección exacta, dime una referencia: un parque, una tienda o el sector."
+            )
+            return pendiente, texto
+        if pendiente == "mapa":
+            return (
+                pendiente,
+                "Para ubicarlo bien, toca el punto exacto en el mapa o usa el botón de GPS.",
+            )
+        if pendiente == "desde_cuando":
+            texto = (
+                "¿Desde cuándo ocurre? Si no recuerdas, dime si fue hoy, ayer o esta semana."
+                if intento == 0
+                else "¿Empezó hoy, ayer, esta semana o hace más tiempo?"
+            )
+            return pendiente, texto
+        if pendiente == "afectados":
+            texto = (
+                "¿A cuántas personas, viviendas o vehículos afecta?"
+                if intento == 0
+                else "¿Es solo tu casa o también hay vecinos afectados?"
+            )
+            return pendiente, texto
+        if pendiente == "grupos_vulnerables":
+            texto = (
+                "¿Hay niños, adultos mayores, personas con discapacidad o embarazadas cerca?"
+                if intento == 0
+                else "¿Hay niños, adultos mayores o personas con movilidad reducida en el lugar?"
+            )
+            return pendiente, texto
+        if pendiente == "riesgo":
+            return pendiente, pregunta_riesgo(datos, intento)
+        if pendiente == "bloqueo":
+            texto = (
+                "¿El problema impide el paso de vehículos o personas?"
+                if intento == 0
+                else "¿Se puede pasar por la calle o está cerrada?"
+            )
+            return pendiente, texto
+        if pendiente == "solicitud":
+            texto = (
+                "¿Qué te gustaría que haga el municipio con este problema?"
+                if intento == 0
+                else "¿Necesitas que lo revisen, lo reparen, lo limpien o intervengan de otra forma?"
+            )
+            return pendiente, texto
+        if pendiente == "contacto":
+            return (
+                pendiente,
+                "Si quieres, déjame un teléfono o correo para que el municipio pueda contactarte. Si no, dime 'no'.",
+            )
+        if pendiente == "otros":
+            return (
+                pendiente,
+                "No encuentro una opción exacta para esto. ¿Quieres que lo registre igual para que el municipio lo revise?",
+            )
+        if pendiente == "confirmacion":
+            return pendiente, resumen_confirmacion(datos)
+        if pendiente == "problema_principal":
+            return (
+                pendiente,
+                "Veo que hay más de un problema. ¿Cuál quieres registrar primero?",
+            )
+        if pendiente == "correccion":
+            return pendiente, "Entiendo. ¿Qué dato quieres corregir?"
+        if pendiente == "descripcion":
+            return (
+                pendiente,
+                "Para entenderlo mejor, ¿me cuentas un poco más de lo que está pasando?",
+            )
+        return pendiente, "¿Me das un poco más de detalle, por favor?"
+
+    if datos.get("multiples_problemas"):
+        return (
+            "problema_principal",
+            "Veo que hay más de un problema. ¿Cuál quieres registrar primero?",
+        )
+    if not datos.get("hechos"):
+        return "descripcion", "Cuéntame qué está pasando, con tus palabras."
+    if not datos.get("ubicacion"):
+        return "ubicacion", "¿Dónde ocurre? Puedes darme una calle, un sector o una referencia."
+    if not en_riobamba(datos.get("latitud"), datos.get("longitud")):
+        return "mapa", "Para ubicarlo bien, toca el punto exacto en el mapa o usa el botón de GPS."
+    if not datos.get("desde_cuando"):
+        return "desde_cuando", "¿Desde cuándo ocurre? Si no recuerdas, dime si fue hoy, ayer o esta semana."
+    if not datos.get("afectados"):
+        return "afectados", "¿A cuántas personas, viviendas o vehículos afecta?"
+    if not datos.get("grupos_vulnerables"):
+        return "grupos_vulnerables", "¿Hay niños, adultos mayores, personas con discapacidad o embarazadas cerca?"
+    if datos.get("riesgo") not in ("si", "no", "no_determinado"):
+        return "riesgo", pregunta_riesgo(datos)
+    if datos.get("bloqueo") not in ("si", "no", "no precisado"):
+        return "bloqueo", "¿El problema impide el paso de vehículos o personas?"
+    if not datos.get("solicitud"):
+        return "solicitud", "¿Qué te gustaría que haga el municipio con este problema?"
+    if not datos.get("cedula"):
+        return "cedula", "Para registrar el reporte necesito tu cédula. ¿Me la compartes, por favor?"
+    if not nombre_completo(datos.get("nombre")):
+        return "nombre", "¿Cuál es tu nombre completo?"
+
+    if datos.get("subcategoria") == "Otros" and not datos.get("otros_confirmado"):
+        return "otros", "No encuentro una opción exacta para esto. ¿Quieres que lo registre igual para que el municipio lo revise?"
+
+    if not datos.get("subcategoria"):
+        intentos_clasificacion = int((datos.get("intentos") or {}).get("clasificacion", 0))
+        if intentos_clasificacion >= 2:
+            return "otros", "No logro entender del todo el problema con lo que me contaste. ¿Quieres que lo registre para revisión?"
+        return "descripcion", "Para entenderlo mejor, ¿qué es lo que más te preocupa del problema?"
+
+    if requiere_confirmacion(datos) and not datos.get("confirmado"):
+        return "confirmacion", resumen_confirmacion(datos)
+
+    return None
+
+
+def requiere_confirmacion(datos: dict) -> bool:
+    """Confirma solo ante baja confianza, ambigüedad u 'Otros'."""
+    if datos.get("subcategoria") == "Otros":
+        return not bool(datos.get("otros_confirmado"))
+    if datos.get("confianza_clasificacion") == "baja":
+        return True
+    return bool(datos.get("requiere_aclaracion"))
+
+
+def datos_obligatorios_faltantes(datos: dict) -> list[str]:
+    """Datos que impiden guardar, sin pedir campos técnicos al ciudadano."""
+    faltantes = []
+    if not datos.get("cedula"):
+        faltantes.append("cedula")
+    if not nombre_completo(datos.get("nombre")):
+        faltantes.append("nombre")
+    if not datos.get("ubicacion"):
+        faltantes.append("ubicacion")
+    if not en_riobamba(datos.get("latitud"), datos.get("longitud")):
+        faltantes.append("mapa")
+    if not datos.get("hechos"):
+        faltantes.append("descripcion")
+    for campo in ("desde_cuando", "afectados", "grupos_vulnerables", "solicitud"):
+        if not datos.get(campo):
+            faltantes.append(campo)
+    if datos.get("riesgo") not in ("si", "no", "no_determinado"):
+        faltantes.append("riesgo")
+    if datos.get("bloqueo") not in ("si", "no", "no precisado"):
+        faltantes.append("bloqueo")
+    if not datos.get("subcategoria"):
+        faltantes.append("clasificacion")
+    if datos.get("multiples_problemas"):
+        faltantes.append("problema_principal")
+    if not datos.get("urgencia"):
+        faltantes.append("urgencia")
+    if datos.get("subcategoria") == "Otros" and not datos.get("otros_confirmado"):
+        faltantes.append("otros")
+    if requiere_confirmacion(datos) and not datos.get("confirmado"):
+        faltantes.append("confirmacion")
+    if not descripcion_util(datos.get("descripcion")):
+        faltantes.append("descripcion_util")
+    return faltantes
+
+
+def puede_guardar(datos: dict) -> tuple[bool, str]:
+    """Compuerta final de guardado."""
+    if datos.get("emergencia"):
+        return False, "emergencia"
+    if datos.get("fuera_de_alcance"):
+        return False, "fuera_de_alcance"
+    if datos.get("estado_flujo") in ("cancelado", "derivado_emergencia", "fuera_de_alcance"):
+        return False, "flujo_detenido"
+    faltantes = datos_obligatorios_faltantes(datos)
+    if faltantes:
+        return False, ",".join(faltantes)
+    return True, "listo"
+
+
+MENSAJE_EMERGENCIA = (
+    "Esto suena a una emergencia. Llama ahora al 911 (ECU 911) y sigue las "
+    "indicaciones de la operadora. Si hay personas heridas, no las muevas salvo "
+    "que estén en peligro inmediato. No puedo gestionar una emergencia por este chat."
+)
+
+MENSAJE_CABLE = (
+    "Un cable de alta tensión caído es peligroso: no lo toques, mantén distancia "
+    "y llama al 911 (ECU 911) ahora. Mientras tanto, puedo dejar constancia del "
+    "problema para el municipio."
+)
+
+MENSAJE_FUERA_ALCANCE = (
+    "Este canal registra problemas urbanos y ambientales de competencia municipal "
+    "(agua, vías, alumbrado, residuos, contaminación, áreas verdes, animales, "
+    "espacio público y riesgos). No puedo registrar deudas, trámites, temas médicos, "
+    "judiciales o denuncias personales. Si tienes un problema de esos, cuéntamelo "
+    "con otras palabras."
+)
+
+
+def detectar_emergencia(texto: str) -> str | None:
+    """Detecta emergencias reales y el caso especial de cable de alta tensión."""
+    normalizado = normalizar_texto(texto or "")
+    if not normalizado:
+        return None
+
+    # Quitar negaciones explícitas para no convertir "no hay heridos" en alerta.
+    normalizado = re.sub(
+        r"\b(?:no hay|sin|ningun|ninguna|nadie)\s+"
+        r"(?:(?:una|alguna|ninguna|ningun|nadie)\s+)?"
+        r"(?:(?:personas?)\s+)?(?:herid[oa]s?|atrapad[oa]s?)\b",
+        " ",
+        normalizado,
+    )
+    normalizado = re.sub(
+        r"\b(?:no hay|sin)\s+(?:fuego|llamas|gas)\b", " ", normalizado
+    )
+    normalizado = re.sub(
+        r"\b(?:no hay|sin)\s+cables?\s+(?:caidos?|de alta tension)\b",
+        " ",
+        normalizado,
+    )
+    normalizado = re.sub(
+        r"\bno (?:es|fue|hay) (?:un |una )?"
+        r"(?:asalto|robo|violencia|incendio|explosion|fuga de gas|"
+        r"persona herida|herido|herida)\b",
+        " ",
+        normalizado,
+    )
+    for negada in (
+        "no hay heridos",
+        "no hay heridas",
+        "no hay personas heridas",
+        "no hay una persona herida",
+        "sin heridos",
+        "sin heridas",
+        "nadie herido",
+        "nadie herida",
+        "no hay personas atrapadas",
+        "no hay atrapados",
+        "no hay atrapadas",
+        "no hay fuego",
+        "no hay llamas",
+        "no hay gas",
+        "no hay cable de alta tension",
+        "no hay cables caidos",
+    ):
+        normalizado = normalizado.replace(negada, " ")
+
+    cable = any(
+        frase in normalizado
+        for frase in (
+            "cable de alta tension",
+            "cable electrico caido",
+            "cable de luz caido",
+            "cable del poste en el suelo",
+        )
+    )
+
+    emergencia = any(
+        frase in normalizado
+        for frase in (
+            "asalto",
+            "asalto a mano armada",
+            "robo a mano armada",
+            "me estan asaltando",
+            "violencia",
+            "agresion",
+            "disparo",
+            "disparos",
+            "cuchillo",
+            "punalada",
+            "herido",
+            "herida",
+            "sangrando",
+            "sangre",
+            "no respira",
+            "inconsciente",
+            "atrapado",
+            "atrapada",
+            "no puede salir",
+            "incendio",
+            "se esta quemando",
+            "hay fuego",
+            "fuego en",
+            "llamas",
+            "explosion",
+            "fuga de gas",
+            "olor a gas",
+            "gas lp",
+            "derrumbe con personas",
+            "accidente con heridos",
+            "persona herida",
+            "personas heridas",
+        )
+    )
+    if re.search(r"\b(?:arma|armas)\b", normalizado):
+        emergencia = True
+    if emergencia:
+        return "emergencia"
+    if cable:
+        return "cable_alta_tension"
+    return None
+
+
+def detectar_fuera_de_alcance(texto: str) -> bool:
+    """Detecta temas que no corresponden al alcance municipal del chat."""
+    normalizado = normalizar_texto(texto or "")
+    if not normalizado:
+        return False
+    frases = (
+        "me debe dinero",
+        "deuda",
+        "prestamo",
+        "demanda judicial",
+        "me puso una demanda",
+        "juicio",
+        "abogado",
+        "pension alimenticia",
+        "cita medica",
+        "turno medico",
+        "medicina",
+        "receta",
+        "tramite",
+        "pasaporte",
+        "licencia de conducir",
+        "registro civil",
+        "impuesto",
+        "predial",
+        "denuncia policial",
+        "problema familiar",
+        "estafa",
+    )
+    return any(frase in normalizado for frase in frases)
+
+
+def mensaje_cierre(reporte_id: int, datos: dict) -> str:
+    """Cierre veraz, sin prometer notificaciones ni contactos inexistentes."""
+    mensaje = (
+        f"Reporte registrado con el número #{reporte_id}. "
+        "El equipo municipal lo revisará."
+    )
+    if datos.get("telefono") or datos.get("correo"):
+        mensaje += (
+            " Si necesita más información, podrá contactarte por el teléfono o "
+            "correo que dejaste."
+        )
+    else:
+        mensaje += " Guarda este número para dar seguimiento."
+    if datos.get("alerta_seguridad"):
+        mensaje = MENSAJE_CABLE + "\n\n" + mensaje
+    return mensaje
 
 
 def campos_faltantes(datos: dict) -> list[str]:
@@ -1206,10 +2749,35 @@ def mensajes_persona_actual(messages: list[Message]) -> list[Message]:
     for i in range(len(messages) - 1, -1, -1):
         if (
             messages[i].role == "assistant"
-            and messages[i].content.strip().startswith("Reporte registrado")
+            and "Reporte registrado" in messages[i].content
         ):
             return messages[i + 1 :]
     return messages
+
+
+def ultimo_mensaje_usuario(messages: list[Message]) -> str:
+    """Devuelve el último texto del ciudadano o cadena vacía."""
+    return next(
+        (m.content for m in reversed(messages) if m.role == "user"), ""
+    )
+
+
+def mensaje_cancelado(datos: dict) -> str:
+    """Explica por qué no se puede continuar sin identificación."""
+    if not datos.get("cedula"):
+        return (
+            "Sin una cédula válida no puedo registrar el reporte. Si quieres "
+            "intentarlo de nuevo, usa Limpiar chat."
+        )
+    if not nombre_completo(datos.get("nombre")):
+        return (
+            "Sin tu nombre completo no puedo registrar el reporte. Si quieres "
+            "intentarlo de nuevo, usa Limpiar chat."
+        )
+    return (
+        "No puedo continuar con este reporte. Si quieres empezar de nuevo, "
+        "usa Limpiar chat."
+    )
 
 
 def es_repeticion(respuesta: str, messages: list[Message]) -> bool:
@@ -1229,67 +2797,207 @@ def es_repeticion(respuesta: str, messages: list[Message]) -> bool:
     )
 
 
+CLAVES_RESPUESTA = {
+    "mapa": ("mapa", "gps", "punto", "marcar", "ubica"),
+    "ubicacion": ("donde", "calle", "sector", "referencia", "lugar", "ubica"),
+    "desde_cuando": ("desde", "cuando", "empezo", "inicio", "hoy", "ayer", "semana"),
+    "afectados": (
+        "cuantas",
+        "cuantos",
+        "afecta",
+        "personas",
+        "viviendas",
+        "vehiculos",
+        "vecinos",
+        "familias",
+    ),
+    "grupos_vulnerables": (
+        "ninos",
+        "adultos",
+        "mayores",
+        "discapacidad",
+        "embarazadas",
+        "vulnerables",
+    ),
+    "riesgo": (
+        "herido",
+        "herida",
+        "atrapado",
+        "peligro",
+        "cables",
+        "agua",
+        "fuego",
+        "cayo",
+        "vehiculo",
+        "persona",
+    ),
+    "bloqueo": ("paso", "bloquea", "cerrada", "pasar", "vehiculos", "personas"),
+    "solicitud": (
+        "solicita",
+        "revisen",
+        "reparen",
+        "limpien",
+        "necesitas",
+        "municipio",
+        "gustaria",
+    ),
+    "cedula": ("cedula", "documento", "identificacion"),
+    "nombre": ("nombre", "llamas", "apellido"),
+    "otros": ("registre", "revision", "opcion", "municipio", "revisar"),
+    "confirmacion": ("registrar", "correcto", "esta bien", "confirmas", "resumen"),
+    "problema_principal": ("problema", "cual", "primero"),
+    "correccion": ("corregir", "dato", "cambiar"),
+    "descripcion": ("pasa", "ocurre", "cuentame", "detalle", "problema", "preocupa"),
+}
+
+
+def _similitud_ultimo_usuario(texto: str, messages: list[Message]) -> float:
+    ultimo_usuario = next(
+        (m.content for m in reversed(messages) if m.role == "user"), ""
+    )
+    tokens_usuario = _tokens_texto(ultimo_usuario)
+    if len(tokens_usuario) < 4:
+        return 0.0
+    tokens_respuesta = _tokens_texto(texto)
+    return len(tokens_respuesta & tokens_usuario) / len(tokens_usuario)
+
+
+def validar_respuesta(
+    respuesta: str,
+    pregunta: str,
+    messages: list[Message],
+    campo: str | None = None,
+) -> bool:
+    """Impide respuestas técnicas, largas, repetidas o con promesas falsas."""
+    texto = texto_limpio(respuesta)
+    if not texto:
+        return False
+    if len(texto) > 350:
+        return False
+    if "?" not in texto:
+        return False
+    if texto.count("?") > 2:
+        return False
+    normalizado = normalizar_texto(texto)
+    if normalizado.startswith("entiendo"):
+        return False
+    if _similitud_ultimo_usuario(texto, messages) > 0.65:
+        return False
+    prohibidas = (
+        "categoria",
+        "subcategoria",
+        "catalogo",
+        "nivel de urgencia",
+        "nivel de riesgo",
+        "baja media o alta",
+        "reporte registrado",
+        "ya quedo registrado",
+        "ya esta en mi sistema",
+        "ya esta registrado",
+        "ya lo guarde",
+        "ya lo registre",
+        "lo he registrado",
+        "te avisaremos",
+        "te contactaremos",
+    )
+    if any(frase in normalizado for frase in prohibidas):
+        return False
+    if campo and campo in CLAVES_RESPUESTA:
+        if not any(clave in normalizado for clave in CLAVES_RESPUESTA[campo]):
+            return False
+    if es_repeticion(texto, messages):
+        return False
+    return bool(pregunta)
+
+
 async def generar_respuesta_natural(
-    model: str, messages: list[Message], datos: dict
+    model: str,
+    messages: list[Message],
+    datos: dict,
+    pregunta: str,
+    campo: str | None = None,
 ) -> str | None:
-    """Pide a Ollama una respuesta conversacional, sin el formato JSON."""
-    faltantes = campos_faltantes(datos)
+    """Reformula una sola pregunta ya elegida por el backend."""
     system = (
-        NATURAL_PROMPT
-        + "\nDatos ya recogidos: "
-        + json.dumps(datos, ensure_ascii=False)
-        + ". Faltan: "
-        + (", ".join(faltantes) if faltantes else "ninguno")
+        RESPUESTA_PROMPT
+        + "\nPregunta seleccionada por el sistema: "
+        + pregunta
+        + "\nContexto ya recogido: "
+        + json.dumps(
+            {
+                "hechos": datos.get("hechos"),
+                "ubicacion": datos.get("ubicacion"),
+                "desde_cuando": datos.get("desde_cuando"),
+                "afectados": datos.get("afectados"),
+                "pregunta_pendiente": datos.get("pregunta_pendiente"),
+            },
+            ensure_ascii=False,
+        )
         + "."
     )
     payload = {
         "model": model,
         "messages": [{"role": "system", "content": system}]
-        + [m.model_dump() for m in messages],
+        + [m.model_dump() for m in messages[-12:]],
         "stream": False,
-        "options": {"temperature": 0},
+        "options": {"temperature": 0.35, "num_predict": 120},
     }
     try:
         async with httpx.AsyncClient(timeout=120) as client:
             response = await client.post(OLLAMA_URL, json=payload)
             response.raise_for_status()
-            return texto_limpio(response.json()["message"]["content"])
+            natural = texto_limpio(response.json()["message"]["content"])
     except (httpx.HTTPError, KeyError, TypeError, ValueError):
         return None
+    if natural and validar_respuesta(natural, pregunta, messages, campo):
+        return natural
+    return None
 
 
 def guardar_reporte(datos: dict, subcategoria_id: int) -> int:
-    """Crea el ciudadano (si hace falta) y el reporte en una transacción."""
+    """Reutiliza o crea el ciudadano por cédula y crea el reporte."""
+    if not datos.get("cedula"):
+        raise ValueError("La cédula es obligatoria para guardar el reporte")
+
     with psycopg.connect(**DB_CONFIG) as conn:
         with conn.transaction():
             with conn.cursor() as cur:
-                ciudadano_id = None
+                cur.execute(
+                    "SELECT id FROM ciudadanos WHERE cedula = %s LIMIT 1",
+                    (datos["cedula"],),
+                )
+                fila = cur.fetchone()
 
-                if datos["correo"]:
+                if fila:
+                    ciudadano_id = fila[0]
                     cur.execute(
-                        "SELECT id FROM ciudadanos WHERE lower(correo) = lower(%s) "
-                        "ORDER BY id LIMIT 1",
-                        (datos["correo"],),
+                        """
+                        UPDATE ciudadanos
+                        SET nombre = %s,
+                            telefono = COALESCE(telefono, %s),
+                            correo = COALESCE(correo, %s)
+                        WHERE id = %s
+                        """,
+                        (
+                            datos["nombre"],
+                            datos.get("telefono"),
+                            datos.get("correo"),
+                            ciudadano_id,
+                        ),
                     )
-                    fila = cur.fetchone()
-                    if fila:
-                        ciudadano_id = fila[0]
-
-                if not ciudadano_id and datos["telefono"]:
+                else:
                     cur.execute(
-                        "SELECT id FROM ciudadanos WHERE telefono = %s "
-                        "ORDER BY id LIMIT 1",
-                        (datos["telefono"],),
-                    )
-                    fila = cur.fetchone()
-                    if fila:
-                        ciudadano_id = fila[0]
-
-                if not ciudadano_id:
-                    cur.execute(
-                        "INSERT INTO ciudadanos (nombre, telefono, correo) "
-                        "VALUES (%s, %s, %s) RETURNING id",
-                        (datos["nombre"], datos["telefono"], datos["correo"]),
+                        """
+                        INSERT INTO ciudadanos (cedula, nombre, telefono, correo)
+                        VALUES (%s, %s, %s, %s)
+                        RETURNING id
+                        """,
+                        (
+                            datos["cedula"],
+                            datos["nombre"],
+                            datos.get("telefono"),
+                            datos.get("correo"),
+                        ),
                     )
                     ciudadano_id = cur.fetchone()[0]
 
@@ -1338,7 +3046,7 @@ async def reverse_geocodificar(lat: float, lon: float) -> str | None:
 
 @app.post("/chat")
 async def chat(body: ChatRequest):
-    """Extrae los datos con Ollama, los valida y crea el reporte si está completo."""
+    """Extrae hechos, clasifica, pregunta lo justo y guarda si corresponde."""
     start = time.perf_counter()
 
     try:
@@ -1360,139 +3068,138 @@ async def chat(body: ChatRequest):
             content={"detail": "El catálogo de categorías está vacío"},
         )
 
-    # Tras un registro, la conversación visible se conserva, pero el nuevo
-    # reporte empieza desde el mensaje posterior a "Reporte registrado".
-    conversacion = mensajes_persona_actual(body.messages)
+    conversacion = mensajes_persona_actual(body.messages)[-12:]
     previos = normalizar_previos(body.datos, catalogo)
+    texto_usuario = ultimo_mensaje_usuario(conversacion)
+    es_evento_mapa = body.evento == "ubicacion_confirmada"
+    texto_merge = "" if es_evento_mapa else texto_usuario
+    if es_evento_mapa:
+        previos["intencion"] = "confirmacion_mapa"
 
-    system = (
-        SYSTEM_PROMPT
-        + "\n\nCATÁLOGO DE CATEGORÍAS Y SUBCATEGORÍAS:\n"
-        + catalogo["texto"]
-        + "\n\nDatos ya recogidos: "
-        + json.dumps(previos, ensure_ascii=False)
-        + ". En 'respuesta' no repitas el mensaje del usuario; responde con tus propias palabras."
+    def responder(
+        respuesta: str,
+        datos: dict,
+        guardado: bool = False,
+        reporte_id: int | None = None,
+        requiere_ubicacion: bool = False,
+    ) -> dict:
+        return {
+            "respuesta": respuesta,
+            "datos": datos,
+            "guardado": guardado,
+            "reporte_id": reporte_id,
+            "requiere_ubicacion": requiere_ubicacion,
+            "seconds": round(time.perf_counter() - start, 2),
+        }
+
+    # Un reporte ya derivado no se reabre con un mensaje nuevo.
+    if previos["emergencia"] or previos["estado_flujo"] == "derivado_emergencia":
+        previos["emergencia"] = True
+        previos["estado_flujo"] = "derivado_emergencia"
+        return responder(MENSAJE_EMERGENCIA, previos)
+    if previos["fuera_de_alcance"] or previos["estado_flujo"] == "fuera_de_alcance":
+        previos["fuera_de_alcance"] = True
+        previos["estado_flujo"] = "fuera_de_alcance"
+        return responder(MENSAJE_FUERA_ALCANCE, previos)
+    if previos["estado_flujo"] == "cancelado":
+        return responder(mensaje_cancelado(previos), previos)
+
+    tipo_emergencia = (
+        None if es_evento_mapa else detectar_emergencia(texto_usuario)
     )
+    if tipo_emergencia == "emergencia":
+        previos["emergencia"] = True
+        previos["estado_flujo"] = "derivado_emergencia"
+        previos["pregunta_pendiente"] = None
+        return responder(MENSAJE_EMERGENCIA, previos)
 
-    payload = {
-        "model": body.model,
-        "messages": [{"role": "system", "content": system}]
-        + [m.model_dump() for m in conversacion],
-        "stream": False,
-        "format": FORMAT,
-        "options": {"temperature": 0},
-    }
+    cable = tipo_emergencia == "cable_alta_tension"
+    if cable:
+        previos["alerta_seguridad"] = True
+        previos["urgencia"] = "alta"
+    elif not es_evento_mapa and detectar_fuera_de_alcance(texto_usuario):
+        previos["fuera_de_alcance"] = True
+        previos["estado_flujo"] = "fuera_de_alcance"
+        previos["pregunta_pendiente"] = None
+        return responder(MENSAJE_FUERA_ALCANCE, previos)
 
-    try:
-        # Timeout amplio: los modelos locales pueden tardar
-        async with httpx.AsyncClient(timeout=120) as client:
-            response = await client.post(OLLAMA_URL, json=payload)
-            response.raise_for_status()
-            data = response.json()
-    except (httpx.ConnectError, httpx.ConnectTimeout):
-        return JSONResponse(status_code=503, content={"detail": "Ollama no está corriendo"})
-    except httpx.TimeoutException:
-        return JSONResponse(status_code=504, content={"detail": "Ollama tardó más de 120 segundos"})
-    except httpx.HTTPStatusError as error:
-        # Ollama devuelve el motivo (por ejemplo, modelo no descargado)
-        try:
-            detail = error.response.json().get("error", "Error de Ollama")
-        except ValueError:
-            detail = "Error de Ollama"
-        return JSONResponse(status_code=502, content={"detail": detail})
-
-    # Ollama devuelve el JSON estructurado como texto
-    try:
-        extraido = json.loads(data["message"]["content"])
-        if not isinstance(extraido, dict):
-            raise ValueError
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
-        return JSONResponse(
-            status_code=502,
-            content={"detail": "Ollama devolvió una respuesta inválida"},
-        )
-
-    nombre_nuevo = texto_limitado(extraido.get("nombre"), 100)
-    telefono_nuevo = telefono_valido(extraido.get("telefono"))
-    correo_nuevo = correo_valido(extraido.get("correo"))
-    ubicacion_nueva = texto_limpio(extraido.get("ubicacion"))
-    riesgo_nuevo = riesgo_valido(extraido.get("riesgo"))
-    descripcion_nueva = texto_limpio(extraido.get("descripcion"))
-    cat_nueva, sub_nueva = combinar_categoria(catalogo, previos, extraido)
-
-    lat_nueva = coordenada(extraido.get("latitud"), 90)
-    lon_nueva = coordenada(extraido.get("longitud"), 180)
-    # El punto marcado por el usuario (mapa/GPS) tiene prioridad sobre
-    # cualquier coordenada que el modelo pudiera extraer del texto.
-    if en_riobamba(previos["latitud"], previos["longitud"]):
-        lat_final = previos["latitud"]
-        lon_final = previos["longitud"]
-    elif en_riobamba(lat_nueva, lon_nueva):
-        lat_final = lat_nueva
-        lon_final = lon_nueva
+    if es_evento_mapa:
+        extraido: dict = {}
     else:
-        lat_final = None
-        lon_final = None
-
-    # Combinar sin pisar un valor previo con null
-    datos = {
-        "cedula": previos["cedula"],
-        "nombre": nombre_nuevo or previos["nombre"],
-        "telefono": telefono_nuevo or previos["telefono"],
-        "correo": correo_nuevo or previos["correo"],
-        "categoria": cat_nueva,
-        "subcategoria": sub_nueva,
-        "ubicacion": ubicacion_nueva or previos["ubicacion"],
-        "afectados": previos["afectados"],
-        "desde_cuando": previos["desde_cuando"],
-        "grupos_vulnerables": previos["grupos_vulnerables"],
-        "bloqueo": previos["bloqueo"],
-        "solicitud": previos["solicitud"],
-        "riesgo": riesgo_nuevo or previos["riesgo"],
-        "urgencia": None,
-        "descripcion": descripcion_nueva or previos["descripcion"],
-        "latitud": lat_final,
-        "longitud": lon_final,
-        "hechos": previos["hechos"],
-        "pregunta_pendiente": previos["pregunta_pendiente"],
-        "campos_preguntados": previos["campos_preguntados"],
-        "intentos": previos["intentos"],
-        "intencion": previos["intencion"],
-        "emergencia": previos["emergencia"],
-        "fuera_de_alcance": previos["fuera_de_alcance"],
-        "multiples_problemas": previos["multiples_problemas"],
-        "otros_confirmado": previos["otros_confirmado"],
-        "estado_flujo": previos["estado_flujo"],
-    }
-
-    base = base_urgencia(catalogo, datos["categoria"], datos["subcategoria"])
-    datos["urgencia"] = calcular_urgencia(base, datos["riesgo"])
-
-    respuesta_ia = texto_limpio(extraido.get("respuesta"))
-    respuesta = respuesta_ia or pedir_dato(datos)
-
-    # ¿El usuario aportó algún dato nuevo en este mensaje?
-    hubo_datos = any(
-        (
-            nombre_nuevo is not None,
-            telefono_nuevo is not None,
-            correo_nuevo is not None,
-            sub_nueva is not None,
-            ubicacion_nueva is not None,
-            riesgo_nuevo is not None,
-            descripcion_nueva is not None,
-            lat_nueva is not None,
-            lon_nueva is not None,
+        system = (
+            EXTRACCION_PROMPT
+            + "\n\nCATÁLOGO DE CATEGORÍAS Y SUBCATEGORÍAS:\n"
+            + catalogo["texto"]
+            + "\n\nEstado ya recogido: "
+            + json.dumps(previos, ensure_ascii=False)
+            + "\nPregunta pendiente: "
+            + str(previos.get("pregunta_pendiente"))
+            + "\nExtrae solo lo que el ciudadano dijo. No hagas preguntas."
         )
-    )
-    repetida = es_repeticion(respuesta_ia or "", conversacion)
+        payload = {
+            "model": body.model,
+            "messages": [{"role": "system", "content": system}]
+            + [m.model_dump() for m in conversacion],
+            "stream": False,
+            "format": construir_format(catalogo),
+            "options": {"temperature": 0, "num_predict": 400},
+        }
 
-    # Si el usuario compartió coordenadas pero no una dirección, obtener una
-    # referencia aproximada mediante geocodificación inversa.
+        try:
+            async with httpx.AsyncClient(timeout=120) as client:
+                response = await client.post(OLLAMA_URL, json=payload)
+                response.raise_for_status()
+                data = response.json()
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            return JSONResponse(
+                status_code=503, content={"detail": "Ollama no está corriendo"}
+            )
+        except httpx.TimeoutException:
+            return JSONResponse(
+                status_code=504,
+                content={"detail": "Ollama tardó más de 120 segundos"},
+            )
+        except httpx.HTTPStatusError as error:
+            try:
+                detail = error.response.json().get("error", "Error de Ollama")
+            except ValueError:
+                detail = "Error de Ollama"
+            return JSONResponse(status_code=502, content={"detail": detail})
+
+        try:
+            extraido = json.loads(data["message"]["content"])
+            if not isinstance(extraido, dict):
+                raise ValueError
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            return JSONResponse(
+                status_code=502,
+                content={"detail": "Ollama devolvió una respuesta inválida"},
+            )
+
+    if extraido.get("emergencia") and not cable:
+        previos["emergencia"] = True
+        previos["estado_flujo"] = "derivado_emergencia"
+        previos["pregunta_pendiente"] = None
+        return responder(MENSAJE_EMERGENCIA, previos)
     if (
-        datos["latitud"] is not None
-        and datos["longitud"] is not None
-        and not datos["ubicacion"]
+        extraido.get("fuera_de_alcance")
+        and not cable
+        and not previos.get("otros_confirmado")
+        and previos.get("pregunta_pendiente") != "otros"
+    ):
+        previos["fuera_de_alcance"] = True
+        previos["estado_flujo"] = "fuera_de_alcance"
+        previos["pregunta_pendiente"] = None
+        return responder(MENSAJE_FUERA_ALCANCE, previos)
+
+    datos = combinar_estado(catalogo, previos, extraido, texto_merge, cable)
+
+    # Si el ciudadano marcó el mapa y no escribió una dirección, se obtiene
+    # una referencia textual antes de cerrar la pregunta de ubicación.
+    ubicacion_actual = texto_limpio(datos.get("ubicacion"))
+    if en_riobamba(datos.get("latitud"), datos.get("longitud")) and (
+        not ubicacion_actual
+        or normalizar_texto(ubicacion_actual) == "no precisado"
     ):
         direccion = await reverse_geocodificar(
             datos["latitud"], datos["longitud"]
@@ -1501,80 +3208,128 @@ async def chat(body: ChatRequest):
             f"Ubicación GPS ({datos['latitud']:.5f}, {datos['longitud']:.5f})"
         )
 
-    _, _, subcategoria_id = resolver_subcategoria(
-        catalogo, datos["categoria"], datos["subcategoria"]
-    )
-    completo = (
-        not campos_faltantes(datos)
-        and subcategoria_id is not None
-        and datos["urgencia"] is not None
+    datos = actualizar_pendientes(datos, previos, texto_merge)
+
+    if datos.get("estado_flujo") == "cancelado":
+        return responder(mensaje_cancelado(datos), datos)
+    if datos.get("estado_flujo") == "fuera_de_alcance":
+        return responder(MENSAJE_FUERA_ALCANCE, datos)
+    if datos.get("estado_flujo") == "derivado_emergencia":
+        return responder(MENSAJE_EMERGENCIA, datos)
+
+    texto_clasificacion = " ".join(datos.get("hechos") or [])
+    clasificacion = decidir_clasificacion(
+        catalogo,
+        datos,
+        extraido,
+        f"{texto_usuario} {texto_clasificacion}".strip(),
     )
 
-    # Si el modelo repite, o acaba de recibir datos, pide una respuesta conversacional
-    if not completo and (repetida or hubo_datos):
-        natural = await generar_respuesta_natural(body.model, conversacion, datos)
-        if natural and not es_repeticion(natural, conversacion):
-            respuesta = natural
-        elif repetida:
-            respuesta = pedir_dato(datos)
+    if (
+        clasificacion["subcategoria_id"] is not None
+        and not clasificacion["requiere_aclaracion"]
+    ):
+        datos["categoria"] = clasificacion["categoria"]
+        datos["subcategoria"] = clasificacion["subcategoria"]
+        datos["confianza_clasificacion"] = clasificacion["confianza"]
+        datos["requiere_aclaracion"] = False
+    else:
+        if clasificacion["motivo"] == "duda_clasificacion":
+            datos["categoria"] = clasificacion["categoria"] or previos["categoria"]
+        if clasificacion["motivo"] in (
+            "duda_clasificacion",
+            "sin_clasificacion",
+            "otros_sin_confirmar",
+        ):
+            datos["subcategoria"] = None
+        datos["confianza_clasificacion"] = "baja"
+        datos["requiere_aclaracion"] = True
 
-    # Asegurar que la respuesta pida explícitamente los datos que falten,
-    # aunque el modelo haya olvidado mencionarlos.
-    if not completo:
-        pendientes = faltantes_sin_mencionar(
-            respuesta, campos_faltantes(datos)
+    if datos.get("otros_confirmado") and not datos.get("subcategoria"):
+        cat_otros, sub_otros, _ = resolver_subcategoria(
+            catalogo, "Otros", "Otros", permitir_otros=True
         )
-        if pendientes:
-            solicitud = pedir_dato(datos, pendientes)
-            respuesta = f"{respuesta}\n\n{solicitud}".strip()
+        if sub_otros:
+            datos["categoria"] = cat_otros
+            datos["subcategoria"] = sub_otros
+            datos["confianza_clasificacion"] = "media"
+            datos["requiere_aclaracion"] = False
 
-    guardado = False
-    reporte_id = None
+    if datos.get("subcategoria") == "Otros" and not datos.get("otros_confirmado"):
+        datos["requiere_aclaracion"] = True
 
-    # La validación y la inserción las hace el backend, no la IA
-    if completo and subcategoria_id is not None:
-        try:
-            reporte_id = await asyncio.to_thread(
-                guardar_reporte, datos, subcategoria_id
-            )
-        except psycopg.OperationalError:
-            return JSONResponse(
-                status_code=503,
-                content={"detail": "No se pudo conectar con PostgreSQL"},
-            )
-        except psycopg.Error:
-            return JSONResponse(
-                status_code=500,
-                content={"detail": "Error al guardar el reporte en PostgreSQL"},
-            )
-        else:
-            respuesta = (
-                f"Reporte registrado con el número #{reporte_id}. "
-                "El equipo municipal lo revisará y se comunicará contigo por teléfono "
-                "o correo si necesita más información. Te avisaremos cuando cambie el estado. "
-                "¡Gracias por tu reporte!"
-            )
-            guardado = True
-            datos = datos_vacios()
+    if not datos.get("subcategoria"):
+        intentos = dict(datos.get("intentos") or {})
+        intentos["clasificacion"] = intentos.get("clasificacion", 0) + 1
+        datos["intentos"] = intentos
+
+    base = base_urgencia(catalogo, datos["categoria"], datos["subcategoria"])
+    datos["urgencia"] = evaluar_urgencia(
+        base,
+        datos,
+        forzar_alta=bool(cable or datos.get("alerta_seguridad")),
+    )
+    datos["descripcion"] = redactar_descripcion(datos)
+
+    listo, _motivo = puede_guardar(datos)
+    if listo:
+        _, _, subcategoria_id = resolver_subcategoria(
+            catalogo,
+            datos["categoria"],
+            datos["subcategoria"],
+            permitir_otros=True,
+        )
+        if subcategoria_id is not None:
+            try:
+                reporte_id = await asyncio.to_thread(
+                    guardar_reporte, datos, subcategoria_id
+                )
+            except psycopg.OperationalError:
+                return JSONResponse(
+                    status_code=503,
+                    content={"detail": "No se pudo conectar con PostgreSQL"},
+                )
+            except psycopg.Error:
+                return JSONResponse(
+                    status_code=500,
+                    content={"detail": "Error al guardar el reporte en PostgreSQL"},
+                )
+            else:
+                respuesta = mensaje_cierre(reporte_id, datos)
+                return responder(respuesta, datos_vacios(), True, reporte_id)
+
+    datos["estado_flujo"] = "preguntando"
+    pregunta = siguiente_pregunta(datos, catalogo)
+    if pregunta is None:
+        faltantes = datos_obligatorios_faltantes(datos)
+        campo = faltantes[0] if faltantes else "descripcion"
+        texto_pregunta = (
+            "Necesito un dato más para completar el reporte. ¿Me ayudas?"
+        )
+        pregunta = (campo, texto_pregunta)
+
+    campo, texto_pregunta = pregunta
+    datos["pregunta_pendiente"] = campo
+    preguntados = list(datos.get("campos_preguntados") or [])
+    if campo not in preguntados:
+        preguntados.append(campo)
+    datos["campos_preguntados"] = preguntados
+
+    natural = await generar_respuesta_natural(
+        body.model, conversacion, datos, texto_pregunta, campo
+    )
+    respuesta = natural or texto_pregunta
+    if cable:
+        respuesta = MENSAJE_CABLE + "\n\n" + respuesta
 
     requiere_ubicacion = (
-        not guardado
-        and not en_riobamba(datos["latitud"], datos["longitud"])
+        not en_riobamba(datos.get("latitud"), datos.get("longitud"))
         and (
-            bool(datos["ubicacion"])
-            or respuesta_pide_ubicacion(respuesta)
+            campo in ("ubicacion", "mapa")
+            or bool(datos.get("ubicacion"))
         )
     )
-
-    seconds = round(time.perf_counter() - start, 2)
-    return {
-        "respuesta": respuesta,
-        "datos": datos,
-        "guardado": guardado,
-        "reporte_id": reporte_id,
-        "requiere_ubicacion": requiere_ubicacion,
-        "seconds": seconds,
-    }
+    return responder(respuesta, datos, requiere_ubicacion=requiere_ubicacion)
 
 
 # El frontend ciudadano se sirve en el puerto 8000

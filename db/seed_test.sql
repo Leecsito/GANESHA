@@ -11,16 +11,16 @@ INSERT INTO funcionarios (nombre, correo, password_hash) VALUES
 ('Carlos Andrés Paucar', 'carlos.paucar@prueba.test', md5('prueba123')),
 ('Luis Alberto Chávez', 'luis.chavez@prueba.test', md5('prueba123'));
 
--- Ciudadanos (8)
-INSERT INTO ciudadanos (nombre, telefono, correo) VALUES
-('Rosa Elena Yumbay', '0990000001', 'rosa.yumbay@prueba.test'),
-('José Miguel Cando', '0990000002', 'jose.cando@prueba.test'),
-('Ana Lucía Morocho', '0990000003', 'ana.morocho@prueba.test'),
-('Pedro Patricio Lema', '0990000004', 'pedro.lema@prueba.test'),
-('Gabriela Alexandra Vimos', '0990000005', 'gabriela.vimos@prueba.test'),
-('Segundo Manuel Quishpe', '0990000006', 'segundo.quishpe@prueba.test'),
-('Diana Carolina Sagñay', '0990000007', 'diana.sagnay@prueba.test'),
-('Byron Xavier Aucancela', '0990000008', 'byron.aucancela@prueba.test');
+-- Ciudadanos (8) con cédulas sintéticas válidas para pruebas
+INSERT INTO ciudadanos (cedula, nombre, telefono, correo) VALUES
+('0100000017', 'Rosa Elena Yumbay', '0990000001', 'rosa.yumbay@prueba.test'),
+('0100000025', 'José Miguel Cando', '0990000002', 'jose.cando@prueba.test'),
+('0100000033', 'Ana Lucía Morocho', '0990000003', 'ana.morocho@prueba.test'),
+('0100000041', 'Pedro Patricio Lema', '0990000004', 'pedro.lema@prueba.test'),
+('0100000058', 'Gabriela Alexandra Vimos', '0990000005', 'gabriela.vimos@prueba.test'),
+('0100000066', 'Segundo Manuel Quishpe', '0990000006', 'segundo.quishpe@prueba.test'),
+('0100000074', 'Diana Carolina Sagñay', '0990000007', 'diana.sagnay@prueba.test'),
+('0100000082', 'Byron Xavier Aucancela', '0990000008', 'byron.aucancela@prueba.test');
 
 -- Reportes (15)
 INSERT INTO reportes (id, ciudadano_id, funcionario_id, subcategoria_id, ubicacion, latitud, longitud, urgencia, descripcion, estado, creado_en) VALUES

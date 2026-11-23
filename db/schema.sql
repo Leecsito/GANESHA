@@ -21,6 +21,7 @@ CREATE TABLE subcategorias (
 
 CREATE TABLE ciudadanos (
     id        SERIAL PRIMARY KEY,
+    cedula    VARCHAR(10) NOT NULL UNIQUE,
     nombre    VARCHAR(100) NOT NULL,
     telefono  VARCHAR(20),
     correo    VARCHAR(100),
