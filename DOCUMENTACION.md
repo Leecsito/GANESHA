@@ -611,6 +611,9 @@ CREATE TABLE historial_estados (
 > [!NOTE]
 > La base aplicada incluye las 10 categorías y 55 subcategorías de referencia de la sección 6.3. Si se recrea la base desde cero, hay que cargar ese seed; sin subcategorías no se pueden crear reportes.
 
+> [!TIP]
+> El DDL completo está versionado en `db/schema.sql`. Para pruebas del geoportal, `db/seed_test.sql` carga 3 funcionarios, 8 ciudadanos y 15 reportes con coordenadas. Ese archivo es solo para desarrollo y asume una base recién creada.
+
 > [!WARNING]
 > Este es el esquema vigente. El backend del chat todavía ejecuta `INSERT INTO personas`; para que el chat guarde, primero hay que migrar `guardar_persona()` al nuevo modelo (ver sección 6). El panel administrativo ya consulta este esquema.
 
