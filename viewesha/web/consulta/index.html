@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GANESHA · Consultar mi reporte</title>
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="public-header">
+    <div class="public-brand">
+      <div class="public-mark" aria-hidden="true">G</div>
+      <div>
+        <strong>GANESHA</strong>
+        <span>Transparencia ciudadana · Riobamba</span>
+      </div>
+    </div>
+    <nav class="public-nav" aria-label="Navegación pública">
+      <a href="/">Portal público</a>
+      <a class="active" href="/consulta/">Consultar mi reporte</a>
+    </nav>
+  </header>
+
+  <main class="consulta-main">
+    <section class="consulta-hero">
+      <p class="eyebrow">Seguimiento ciudadano</p>
+      <h1>Consulta el avance de tu reporte</h1>
+      <p>
+        Ingresa el código de seguimiento que recibiste al registrar el reporte y los
+        últimos 4 dígitos de tu cédula. Ambos datos deben coincidir.
+      </p>
+    </section>
+
+    <section class="consulta-card">
+      <form id="consulta-form" novalidate>
+        <label for="codigo">Código de seguimiento</label>
+        <input
+          id="codigo"
+          name="codigo"
+          type="text"
+          placeholder="XXXXX-XXXXX"
+          autocomplete="off"
+          maxlength="11"
+          spellcheck="false"
+          required
+        >
+
+        <label for="cedula">Últimos 4 dígitos de tu cédula</label>
+        <input
+          id="cedula"
+          name="cedula"
+          type="text"
+          inputmode="numeric"
+          pattern="[0-9]{4}"
+          maxlength="4"
+          placeholder="0000"
+          autocomplete="off"
+          required
+        >
+
+        <p id="consulta-error" class="consulta-error" role="alert"></p>
+        <button id="consultar" type="submit">Consultar reporte</button>
+      </form>
+
+      <p class="consulta-help">
+        El código tiene el formato <strong>XXXXX-XXXXX</strong> y se muestra al finalizar
+        el registro en el chat ciudadano. Por seguridad, no se indica cuál dato falló
+        cuando la consulta no coincide.
+      </p>
+    </section>
+
+    <section id="resultado" class="resultado" hidden aria-live="polite">
+      <header class="resultado-head">
+        <div>
+          <p class="eyebrow">Reporte encontrado</p>
+          <h2 id="resultado-titulo">—</h2>
+        </div>
+        <span id="resultado-estado" class="estado-pill">—</span>
+      </header>
+
+      <div class="resultado-meta">
+        <div><span>Código</span><strong id="resultado-codigo">—</strong></div>
+        <div><span>Categoría</span><strong id="resultado-categoria">—</strong></div>
+        <div><span>Urgencia</span><strong id="resultado-urgencia">—</strong></div>
+        <div><span>Fecha de registro</span><strong id="resultado-fecha">—</strong></div>
+        <div class="wide"><span>Ubicación</span><strong id="resultado-ubicacion">—</strong></div>
+      </div>
+
+      <section class="resultado-section">
+        <h3>Descripción</h3>
+        <p id="resultado-descripcion"></p>
+      </section>
+
+      <section class="resultado-section">
+        <h3>Línea de tiempo</h3>
+        <ol id="resultado-historial" class="timeline"></ol>
+      </section>
+    </section>
+
+    <section id="no-encontrado" class="no-encontrado" hidden>
+      <strong>No se encontró un reporte con esos datos.</strong>
+      <p>Revisa el código y los últimos 4 dígitos de tu cédula, o regresa al portal público.</p>
+    </section>
+
+    <p class="privacy-note">
+      Esta consulta no muestra tu nombre, cédula completa, contactos ni el nombre del
+      funcionario que atendió el reporte.
+    </p>
+  </main>
+
+  <footer class="public-footer">
+    <span>GANESHA · Municipio de Riobamba</span>
+    <a href="/">Volver al portal público</a>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>

@@ -1,0 +1,255 @@
+.consulta-main {
+  width: min(860px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 30px 0 48px;
+}
+
+.consulta-hero {
+  padding: 30px 32px;
+  border: 1px solid var(--public-line);
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 92% 18%, rgba(20, 102, 232, 0.12), transparent 34%),
+    linear-gradient(135deg, #ffffff 0%, #f7faff 100%);
+  box-shadow: 0 14px 38px rgba(18, 47, 92, 0.07);
+}
+
+.consulta-hero h1 {
+  margin: 0;
+  color: var(--public-navy);
+  font-size: clamp(26px, 4vw, 38px);
+  letter-spacing: -1px;
+  line-height: 1.15;
+}
+
+.consulta-hero p:last-child {
+  max-width: 680px;
+  margin: 12px 0 0;
+  color: #475467;
+  font-size: 14px;
+}
+
+.consulta-card {
+  margin-top: 16px;
+  padding: 24px 28px;
+  border: 1px solid var(--public-line);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 12px 30px rgba(18, 47, 92, 0.06);
+}
+
+.consulta-card form {
+  display: grid;
+  gap: 8px;
+}
+
+.consulta-card label {
+  margin-top: 8px;
+  color: #344054;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.consulta-card input {
+  width: 100%;
+  padding: 12px 13px;
+  border: 1px solid var(--public-line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--public-text);
+  font: inherit;
+  font-size: 15px;
+  outline: none;
+}
+
+.consulta-card input#codigo {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+}
+
+.consulta-card input:focus {
+  border-color: var(--public-blue);
+  box-shadow: 0 0 0 3px rgba(20, 102, 232, 0.12);
+}
+
+.consulta-card button {
+  margin-top: 10px;
+  padding: 12px 18px;
+  border: 1px solid var(--public-blue);
+  border-radius: 9px;
+  background: var(--public-blue);
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.consulta-card button:hover:not(:disabled) { background: #0c4fbd; }
+.consulta-card button:disabled { opacity: .6; cursor: wait; }
+
+.consulta-error {
+  margin: 4px 0 0;
+  color: var(--urgent);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.consulta-help {
+  margin: 18px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid #eef2f8;
+  color: var(--public-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.resultado,
+.no-encontrado {
+  margin-top: 16px;
+  padding: 24px 28px;
+  border: 1px solid var(--public-line);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 12px 30px rgba(18, 47, 92, 0.06);
+}
+
+.resultado[hidden],
+.no-encontrado[hidden] { display: none; }
+
+.resultado-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #eef2f8;
+}
+
+.resultado-head h2 {
+  margin: 0;
+  color: var(--public-navy);
+  font-size: 22px;
+  letter-spacing: -0.5px;
+}
+
+.estado-pill {
+  flex: 0 0 auto;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.estado-pill.pendiente { color: #6d28d9; background: #f5f3ff; }
+.estado-pill.en-atencion { color: #0369a1; background: #f0f9ff; }
+.estado-pill.cerrada { color: #0f766e; background: #f0fdfa; }
+
+.resultado-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.resultado-meta .wide { grid-column: 1 / -1; }
+
+.resultado-meta span {
+  display: block;
+  margin-bottom: 3px;
+  color: #98a2b3;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .3px;
+  text-transform: uppercase;
+}
+
+.resultado-meta strong {
+  color: #344054;
+  font-size: 13px;
+  font-weight: 650;
+  word-break: break-word;
+}
+
+.resultado-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #eef2f8;
+}
+
+.resultado-section h3 {
+  margin: 0 0 8px;
+  color: #344054;
+  font-size: 12px;
+  letter-spacing: .5px;
+  text-transform: uppercase;
+}
+
+.resultado-section p {
+  margin: 0;
+  color: #344054;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.timeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline li {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding: 0 0 16px 4px;
+}
+
+.timeline li::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 14px;
+  bottom: 0;
+  width: 1px;
+  background: #e4ebf5;
+}
+
+.timeline li:last-child::before { display: none; }
+
+.timeline-dot {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: #98a2b3;
+}
+
+.timeline-dot.pendiente { background: var(--state-pending); }
+.timeline-dot.en-atencion { background: var(--state-attention); }
+.timeline-dot.cerrada { background: var(--state-closed); }
+
+.timeline li div { display: flex; flex-direction: column; gap: 2px; }
+.timeline strong { color: #344054; font-size: 12.5px; }
+.timeline span { color: var(--public-muted); font-size: 11px; }
+
+.no-encontrado {
+  color: #344054;
+  font-size: 13px;
+}
+
+.no-encontrado strong { display: block; margin-bottom: 4px; }
+.no-encontrado p { margin: 0; color: var(--public-muted); font-size: 12px; }
+
+@media (max-width: 680px) {
+  .consulta-main { width: calc(100% - 20px); padding-top: 14px; }
+  .consulta-hero, .consulta-card, .resultado, .no-encontrado { padding: 20px; }
+  .resultado-meta { grid-template-columns: 1fr; }
+  .resultado-meta .wide { grid-column: auto; }
+}

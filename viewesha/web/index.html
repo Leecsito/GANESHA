@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GANESHA · Transparencia ciudadana</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="public-header">
+    <div class="public-brand">
+      <div class="public-mark" aria-hidden="true">G</div>
+      <div>
+        <strong>GANESHA</strong>
+        <span>Transparencia ciudadana · Riobamba</span>
+      </div>
+    </div>
+    <nav class="public-nav" aria-label="Navegación pública">
+      <a class="active" href="/">Portal público</a>
+      <a href="/consulta/">Consultar mi reporte</a>
+    </nav>
+  </header>
+
+  <main class="public-main">
+    <section class="hero">
+      <div>
+        <p class="eyebrow">Gobierno abierto</p>
+        <h1>Así avanzan los reportes de nuestra ciudad</h1>
+        <p class="hero-copy">
+          Consulta cuántos reportes ciudadanos se han recibido, cuántos están en atención
+          y cuántos ya fueron solventados. Los datos personales no se publican.
+        </p>
+      </div>
+      <a class="hero-cta" href="/consulta/">Consultar mi reporte →</a>
+    </section>
+
+    <section class="kpi-grid" aria-label="Indicadores generales">
+      <article class="kpi-card">
+        <span>Reportes recibidos</span>
+        <strong id="kpi-total">—</strong>
+      </article>
+      <article class="kpi-card kpi-closed">
+        <span>Solventados</span>
+        <strong id="kpi-cerradas">—</strong>
+      </article>
+      <article class="kpi-card kpi-attention">
+        <span>En atención</span>
+        <strong id="kpi-atencion">—</strong>
+      </article>
+      <article class="kpi-card kpi-pending">
+        <span>Pendientes</span>
+        <strong id="kpi-pendientes">—</strong>
+      </article>
+      <article class="kpi-card kpi-rate">
+        <span>% de resolución</span>
+        <strong id="kpi-resolucion">—</strong>
+      </article>
+    </section>
+
+    <section class="public-filters" aria-label="Filtros del portal">
+      <div>
+        <label for="filtro-categoria">Categoría</label>
+        <select id="filtro-categoria"><option value="">Todas</option></select>
+      </div>
+      <div>
+        <label for="filtro-estado">Estado</label>
+        <select id="filtro-estado">
+          <option value="">Todos</option>
+          <option value="pendiente">Pendiente</option>
+          <option value="en atencion">En atención</option>
+          <option value="cerrada">Cerrada</option>
+        </select>
+      </div>
+      <div>
+        <label for="fecha-desde">Desde</label>
+        <input id="fecha-desde" type="date">
+      </div>
+      <div>
+        <label for="fecha-hasta">Hasta</label>
+        <input id="fecha-hasta" type="date">
+      </div>
+      <button id="limpiar" type="button">Limpiar filtros</button>
+      <p id="public-error" class="public-error" role="alert"></p>
+    </section>
+
+    <section class="public-grid">
+      <article class="public-card map-card-public">
+        <header class="card-head">
+          <div>
+            <h2>Mapa de reportes</h2>
+            <p>Agrupados por zona; el color indica el estado</p>
+          </div>
+          <div class="map-legend">
+            <span><i class="state-pending"></i>Pendiente</span>
+            <span><i class="state-attention"></i>En atención</span>
+            <span><i class="state-closed"></i>Cerrada</span>
+          </div>
+        </header>
+        <div id="public-map" class="public-map"></div>
+        <p id="map-empty" class="chart-empty" hidden>Sin datos para este filtro</p>
+      </article>
+
+      <article class="public-card chart-card">
+        <header class="card-head">
+          <div>
+            <h2>Reportes por categoría</h2>
+            <p>Temas más frecuentes</p>
+          </div>
+        </header>
+        <div class="chart-box">
+          <canvas id="chart-categoria" aria-label="Reportes por categoría"></canvas>
+          <p class="chart-empty" hidden>Sin datos para este filtro</p>
+        </div>
+      </article>
+
+      <article class="public-card chart-card">
+        <header class="card-head">
+          <div>
+            <h2>Estado de los reportes</h2>
+            <p>Avance de la gestión municipal</p>
+          </div>
+        </header>
+        <div class="chart-box">
+          <canvas id="chart-estado" aria-label="Reportes por estado"></canvas>
+          <p class="chart-empty" hidden>Sin datos para este filtro</p>
+        </div>
+      </article>
+
+      <article class="public-card chart-card chart-wide">
+        <header class="card-head">
+          <div>
+            <h2>Recibidos y solventados en el tiempo</h2>
+            <p>Comparación por fecha</p>
+          </div>
+        </header>
+        <div class="chart-box">
+          <canvas id="chart-evolucion" aria-label="Recibidos y solventados en el tiempo"></canvas>
+          <p class="chart-empty" hidden>Sin datos para este filtro</p>
+        </div>
+      </article>
+
+      <article class="public-card chart-card">
+        <header class="card-head">
+          <div>
+            <h2>Tiempo promedio de resolución</h2>
+            <p>Horas por categoría, solo reportes cerrados</p>
+          </div>
+        </header>
+        <div class="chart-box">
+          <canvas id="chart-resolucion" aria-label="Tiempo promedio de resolución por categoría"></canvas>
+          <p class="chart-empty" hidden>Sin datos para este filtro</p>
+        </div>
+      </article>
+
+      <article class="public-card recent-card">
+        <header class="card-head">
+          <div>
+            <h2>Solventados recientemente</h2>
+            <p>Últimos reportes cerrados</p>
+          </div>
+        </header>
+        <ul id="recientes" class="recent-list">
+          <li class="empty-state">Cargando reportes...</li>
+        </ul>
+      </article>
+    </section>
+
+    <p class="privacy-note">
+      Este portal muestra información agregada y de ubicación aproximada. No publica
+      cédulas, nombres, teléfonos, correos ni datos del personal municipal.
+    </p>
+  </main>
+
+  <footer class="public-footer">
+    <span>GANESHA · Municipio de Riobamba</span>
+    <a href="/consulta/">Consultar mi reporte</a>
+  </footer>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
