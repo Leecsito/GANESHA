@@ -708,7 +708,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | PostgreSQL | 13 o superior, con una base de datos llamada `ganesha` |
 | Ollama | 0.5 o superior, instalado y en ejecución en `http://127.0.0.1:11434` |
 | Modelo | `qwen2.5:3b` descargado (**obligatorio**); los demás modelos del selector son opcionales |
-| Internet | Necesario para cargar Leaflet/OpenStreetMap, Leaflet.markercluster, Leaflet.heat y Chart.js del chat, geoportal, dashboard y portal público; la geocodificación inversa es opcional |
+| Internet | Necesario para cargar los mapas y gráficos (Leaflet/OpenStreetMap, markercluster, heat y Chart.js) del chat, geoportal, dashboard y portal público; la geocodificación inversa es opcional |
 
 ### B. Preparación del entorno
 
@@ -986,7 +986,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 16. **WebSocket por consulta periódica:** el backend del geoportal consulta la base cada 3 segundos y envía un snapshot cuando cambia la huella de `id/estado/funcionario/historial`. Detecta inserts y cambios de estado, pero no escala como LISTEN/NOTIFY ni como eventos push.
 17. **WebSocket sin autenticación:** `/ws/reportes` no valida sesión; cualquier cliente que conozca la URL puede escuchar los reportes. Es aceptable en local, no en exposición pública.
 18. **Gestión administrativa acotada:** el geoportal ya permite asignar funcionario y cambiar de estado con transiciones válidas e historial, pero no crear, editar ni borrar reportes. El login MD5 + `localStorage` sigue siendo de demostración.
-19. **Dependencia de CDN:** chat, geoportal, dashboard y portal público cargan Leaflet/OpenStreetMap; dashboard y portal usan Chart.js; el geoportal usa markercluster y heat. Sin internet no se ven mapas ni gráficos. El buscador consulta Nominatim desde el navegador (CORS abierto y máximo 1 petición/segundo); si falla, se puede tocar el mapa o usar GPS.
+19. **Dependencia de CDN:** chat, geoportal, dashboard y portal público cargan Leaflet/OpenStreetMap; `viewesha` usa Leaflet.markercluster y Chart.js; `admisha` usa Leaflet.heat y Chart.js. Sin internet no se ven mapas ni gráficos. El buscador consulta Nominatim desde el navegador (CORS abierto y máximo 1 petición/segundo); si falla, se puede tocar el mapa o usar GPS.
 20. **Geocodificación inversa opcional:** si el usuario marca el mapa pero no escribe una dirección, el backend intenta obtener una etiqueta textual con Nominatim. Si falla, usa `Ubicación GPS (lat, lon)`. El punto del mapa sigue siendo el que eligió el usuario.
 21. **`urgencia_base` es una decisión de negocio:** los 15/24/16 valores asignados son una propuesta inicial. Deben revisarse con el municipio y ajustarse en `subcategorias.urgencia_base` sin tocar el código.
 22. **Consulta pública por código + 4 dígitos:** el código es aleatorio y único, pero los últimos 4 dígitos de la cédula son un segundo factor débil. El límite por IP es en memoria y se reinicia al reiniciar el proceso o al usar varios workers.
