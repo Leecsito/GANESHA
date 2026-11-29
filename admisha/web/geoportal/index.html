@@ -18,8 +18,8 @@
     </div>
 
     <nav class="topnav" aria-label="Navegación principal">
-      <span class="nav-item active">Geoportal</span>
-      <span class="nav-item">Riobamba</span>
+      <a class="nav-item active" href="/geoportal/">Geoportal</a>
+      <a class="nav-item" href="/dashboard/">Dashboard</a>
     </nav>
 
     <div class="userbox">
@@ -120,6 +120,20 @@
       </div>
     </aside>
   </main>
+
+  <div id="detalle-backdrop" class="detail-backdrop" hidden></div>
+  <aside id="detalle" class="detail-panel" aria-label="Detalle del reporte" hidden>
+    <header class="detail-head">
+      <div>
+        <p class="detail-eyebrow">Gestión de reporte</p>
+        <h2 id="detalle-titulo">Detalle</h2>
+      </div>
+      <button id="detalle-cerrar" class="detail-close" type="button" aria-label="Cerrar detalle">×</button>
+    </header>
+    <div id="detalle-body" class="detail-body">
+      <p class="empty-state">Selecciona un reporte para ver su detalle.</p>
+    </div>
+  </aside>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="script.js"></script>

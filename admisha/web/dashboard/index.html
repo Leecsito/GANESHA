@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GANESHA · Dashboard administrativo</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="../geoportal/style.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="dashboard-body">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">G</div>
+      <div class="brand-text">
+        <strong>GANESHA</strong>
+        <span>Dashboard de gestión</span>
+      </div>
+    </div>
+
+    <nav class="topnav" aria-label="Navegación principal">
+      <a class="nav-item" href="/geoportal/">Geoportal</a>
+      <a class="nav-item active" href="/dashboard/">Dashboard</a>
+    </nav>
+
+    <div class="userbox">
+      <div class="avatar" id="avatar">A</div>
+      <div class="user-info">
+        <strong id="user-name">Funcionario</strong>
+        <span>Administrador</span>
+      </div>
+      <button id="logout" class="logout" type="button">Salir</button>
+    </div>
+  </header>
+
+  <main class="dash">
+    <section class="panel dash-filters" aria-label="Filtros del dashboard">
+      <div class="panel-heading">
+        <div>
+          <h2>Filtros compartidos</h2>
+          <p>Los mismos criterios del geoportal</p>
+        </div>
+      </div>
+
+      <label for="filtro-categoria">Categoría</label>
+      <select id="filtro-categoria"><option value="">Todas</option></select>
+
+      <label for="filtro-subcategoria">Subcategoría</label>
+      <select id="filtro-subcategoria"><option value="">Todas</option></select>
+
+      <label for="filtro-urgencia">Urgencia</label>
+      <select id="filtro-urgencia">
+        <option value="">Todas</option>
+        <option value="alta">Alta</option>
+        <option value="media">Media</option>
+        <option value="baja">Baja</option>
+      </select>
+
+      <label for="filtro-estado">Estado</label>
+      <select id="filtro-estado">
+        <option value="">Todos</option>
+        <option value="pendiente">Pendiente</option>
+        <option value="en atencion">En atención</option>
+        <option value="cerrada">Cerrada</option>
+      </select>
+
+      <div class="date-row">
+        <div>
+          <label for="fecha-desde">Desde</label>
+          <input id="fecha-desde" type="date">
+        </div>
+        <div>
+          <label for="fecha-hasta">Hasta</label>
+          <input id="fecha-hasta" type="date">
+        </div>
+      </div>
+
+      <button id="limpiar" class="secondary" type="button">Limpiar filtros</button>
+      <p id="dash-error" class="dash-error" role="alert"></p>
+    </section>
+
+    <section class="dash-content">
+      <div class="kpi-grid">
+        <article class="kpi-card">
+          <span>Total de reportes</span>
+          <strong id="kpi-total">—</strong>
+          <small>En el filtro actual</small>
+        </article>
+        <article class="kpi-card kpi-pending">
+          <span>Pendientes</span>
+          <strong id="kpi-pendientes">—</strong>
+          <small>Sin iniciar atención</small>
+        </article>
+        <article class="kpi-card kpi-attention">
+          <span>En atención</span>
+          <strong id="kpi-atencion">—</strong>
+          <small>Gestión en curso</small>
+        </article>
+        <article class="kpi-card kpi-closed">
+          <span>Cerradas</span>
+          <strong id="kpi-cerradas">—</strong>
+          <small>Solventadas</small>
+        </article>
+        <article class="kpi-card kpi-urgent">
+          <span>Alta urgencia abiertas</span>
+          <strong id="kpi-urgentes">—</strong>
+          <small>Requieren prioridad</small>
+        </article>
+        <article class="kpi-card">
+          <span>Tiempo promedio</span>
+          <strong id="kpi-tiempo">—</strong>
+          <small>Horas hasta cerrar</small>
+        </article>
+        <article class="kpi-card">
+          <span>% Resolución</span>
+          <strong id="kpi-resolucion">—</strong>
+          <small>Cerradas sobre total</small>
+        </article>
+      </div>
+
+      <div class="charts-grid">
+        <article class="panel chart-card">
+          <header><h2>Reportes por categoría</h2><span>Distribución actual</span></header>
+          <div class="chart-box">
+            <canvas id="chart-categoria" aria-label="Reportes por categoría"></canvas>
+            <p class="chart-empty" hidden>Sin datos para este filtro</p>
+          </div>
+        </article>
+
+        <article class="panel chart-card">
+          <header><h2>Reportes por estado</h2><span>Avance de gestión</span></header>
+          <div class="chart-box">
+            <canvas id="chart-estado" aria-label="Reportes por estado"></canvas>
+            <p class="chart-empty" hidden>Sin datos para este filtro</p>
+          </div>
+        </article>
+
+        <article class="panel chart-card">
+          <header><h2>Reportes por urgencia</h2><span>Prioridad calculada</span></header>
+          <div class="chart-box">
+            <canvas id="chart-urgencia" aria-label="Reportes por urgencia"></canvas>
+            <p class="chart-empty" hidden>Sin datos para este filtro</p>
+          </div>
+        </article>
+
+        <article class="panel chart-card">
+          <header><h2>Evolución diaria</h2><span>Reportes recibidos por fecha</span></header>
+          <div class="chart-box">
+            <canvas id="chart-evolucion" aria-label="Evolución diaria de reportes"></canvas>
+            <p class="chart-empty" hidden>Sin datos para este filtro</p>
+          </div>
+        </article>
+
+        <article class="panel chart-card chart-wide">
+          <header><h2>Carga por funcionario</h2><span>Asignados, abiertos y cerrados</span></header>
+          <div class="chart-box chart-box-wide">
+            <canvas id="chart-funcionario" aria-label="Carga por funcionario"></canvas>
+            <p class="chart-empty" hidden>Sin datos para este filtro</p>
+          </div>
+        </article>
+      </div>
+
+      <article class="panel dash-map-card">
+        <header class="dash-map-head">
+          <div>
+            <h2>Mapa de calor de reportes</h2>
+            <p>Concentración y urgencia en Riobamba</p>
+          </div>
+          <div class="map-legend">
+            <span><i class="dot-urgent"></i>Alta</span>
+            <span><i class="dot-medium"></i>Media</span>
+            <span><i class="dot-low"></i>Baja</span>
+          </div>
+        </header>
+        <div id="dash-map" class="dash-map"></div>
+        <p id="dash-map-empty" class="chart-empty" hidden>Sin datos para este filtro</p>
+      </article>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
