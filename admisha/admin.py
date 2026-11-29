@@ -1,29 +1,18 @@
 """Backend del panel administrativo GANESHA (admisha) en el puerto 8001."""
 
 import asyncio
-import os
 from pathlib import Path
 
 import psycopg
-from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 from pydantic import BaseModel
 
+from comun import conectar
+
 BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
-
-DB_CONFIG = {
-    "host": "localhost",
-    "port": 5432,
-    "dbname": "ganesha",
-    "user": "postgres",
-    "password": os.getenv("DB_PASSWORD", ""),
-    "connect_timeout": 5,
-}
-
-ADMISHA_DIR = BASE_DIR / "admisha"
+WEB_DIR = BASE_DIR / "web"
 
 app = FastAPI(title="GANESHA Admin")
 
@@ -37,7 +26,7 @@ class LoginRequest(BaseModel):
 def login(body: LoginRequest):
     """Login de demostración usando los hashes MD5 existentes."""
     try:
-        with psycopg.connect(**DB_CONFIG) as conn:
+        with conectar() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT id, nombre, correo FROM funcionarios "
@@ -62,7 +51,7 @@ def login(body: LoginRequest):
 
 def consultar_reportes(desde_id: int = 0) -> list[dict]:
     """Consulta los reportes con sus datos relacionados."""
-    with psycopg.connect(**DB_CONFIG) as conn:
+    with conectar() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
@@ -106,4 +95,4 @@ async def ws_reportes(websocket: WebSocket):
 
 
 # El login se sirve en / y el geoportal en /geoportal/
-app.mount("/", StaticFiles(directory=ADMISHA_DIR, html=True), name="admisha")
+app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="admisha")

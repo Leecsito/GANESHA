@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import main
+from ganesha import main
 
 CASOS = [
     (1, "Hay un bache grande en la Calle Ficticia frente al parque. No hay heridos.", "Bache", "media", {"riesgo": "no", "afectados": "un carro", "grupos_vulnerables": "no", "bloqueo": "no"}),

@@ -6,7 +6,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-import main
+from ganesha import main
 
 
 def crear_catalogo() -> dict:

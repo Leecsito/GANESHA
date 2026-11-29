@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import os
 import re
 import time
 import unicodedata
@@ -11,17 +10,17 @@ from pathlib import Path
 
 import httpx
 import psycopg
-from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from comun import conectar
+
 BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+WEB_DIR = BASE_DIR / "web"
 
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
-GANESHA_DIR = BASE_DIR / "ganesha"
 
 NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 NOMINATIM_HEADERS = {
@@ -32,16 +31,6 @@ RIOBAMBA_LAT_MIN = -1.75
 RIOBAMBA_LAT_MAX = -1.60
 RIOBAMBA_LON_MIN = -78.75
 RIOBAMBA_LON_MAX = -78.58
-
-# La contraseña nunca se escribe en el código; se lee del .env
-DB_CONFIG = {
-    "host": "localhost",
-    "port": 5432,
-    "dbname": "ganesha",
-    "user": "postgres",
-    "password": os.getenv("DB_PASSWORD", ""),
-    "connect_timeout": 5,
-}
 
 # Prompts legacy conservados como referencia; /chat usa EXTRACCION_PROMPT y RESPUESTA_PROMPT.
 SYSTEM_PROMPT = (
@@ -973,7 +962,7 @@ def datos_vacios() -> dict:
 
 def cargar_catalogo() -> dict:
     """Carga categorías y subcategorías con sus descripciones."""
-    with psycopg.connect(**DB_CONFIG) as conn:
+    with conectar() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -2963,7 +2952,7 @@ def guardar_reporte(datos: dict, subcategoria_id: int) -> int:
     if not datos.get("cedula"):
         raise ValueError("La cédula es obligatoria para guardar el reporte")
 
-    with psycopg.connect(**DB_CONFIG) as conn:
+    with conectar() as conn:
         with conn.transaction():
             with conn.cursor() as cur:
                 cur.execute(
@@ -3337,4 +3326,4 @@ async def chat(body: ChatRequest):
 
 
 # El frontend ciudadano se sirve en el puerto 8000
-app.mount("/", StaticFiles(directory=GANESHA_DIR, html=True), name="ganesha")
+app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="ganesha")
