@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import secrets
 import time
 import unicodedata
 from datetime import date, timedelta
@@ -21,6 +22,10 @@ BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
+
+# Alfabeto sin caracteres ambiguos (sin 0/O, 1/I/L) para el código público.
+ALFABETO_CODIGO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+LARGO_CODIGO = 10
 
 NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 NOMINATIM_HEADERS = {
@@ -2623,10 +2628,15 @@ def detectar_fuera_de_alcance(texto: str) -> bool:
     return any(frase in normalizado for frase in frases)
 
 
-def mensaje_cierre(reporte_id: int, datos: dict) -> str:
-    """Cierre veraz, sin prometer notificaciones ni contactos inexistentes."""
+def mensaje_cierre(
+    reporte_id: int, datos: dict, codigo_seguimiento: str
+) -> str:
+    """Cierre veraz con el código público de seguimiento."""
     mensaje = (
         f"Reporte registrado con el número #{reporte_id}. "
+        f"Tu código de seguimiento es {codigo_seguimiento}. "
+        "Guárdalo: lo necesitarás para consultar el avance de tu reporte "
+        "en el portal público de transparencia. "
         "El equipo municipal lo revisará."
     )
     if datos.get("telefono") or datos.get("correo"):
@@ -2635,7 +2645,7 @@ def mensaje_cierre(reporte_id: int, datos: dict) -> str:
             "correo que dejaste."
         )
     else:
-        mensaje += " Guarda este número para dar seguimiento."
+        mensaje += " Guarda el código para dar seguimiento."
     if datos.get("alerta_seguridad"):
         mensaje = MENSAJE_CABLE + "\n\n" + mensaje
     return mensaje
@@ -2947,72 +2957,96 @@ async def generar_respuesta_natural(
     return None
 
 
-def guardar_reporte(datos: dict, subcategoria_id: int) -> int:
-    """Reutiliza o crea el ciudadano por cédula y crea el reporte."""
+def generar_codigo_seguimiento() -> str:
+    """Genera un código público de 10 caracteres con formato XXXXX-XXXXX."""
+    caracteres = "".join(
+        secrets.choice(ALFABETO_CODIGO) for _ in range(LARGO_CODIGO)
+    )
+    return f"{caracteres[:5]}-{caracteres[5:]}"
+
+
+def guardar_reporte(
+    datos: dict, subcategoria_id: int
+) -> tuple[int, str]:
+    """Reutiliza o crea el ciudadano y crea el reporte con código público."""
     if not datos.get("cedula"):
         raise ValueError("La cédula es obligatoria para guardar el reporte")
 
-    with conectar() as conn:
-        with conn.transaction():
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT id FROM ciudadanos WHERE cedula = %s LIMIT 1",
-                    (datos["cedula"],),
-                )
-                fila = cur.fetchone()
+    for _ in range(5):
+        codigo = generar_codigo_seguimiento()
+        try:
+            with conectar() as conn:
+                with conn.transaction():
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT id FROM ciudadanos WHERE cedula = %s LIMIT 1",
+                            (datos["cedula"],),
+                        )
+                        fila = cur.fetchone()
 
-                if fila:
-                    ciudadano_id = fila[0]
-                    cur.execute(
-                        """
-                        UPDATE ciudadanos
-                        SET nombre = %s,
-                            telefono = COALESCE(telefono, %s),
-                            correo = COALESCE(correo, %s)
-                        WHERE id = %s
-                        """,
-                        (
-                            datos["nombre"],
-                            datos.get("telefono"),
-                            datos.get("correo"),
-                            ciudadano_id,
-                        ),
-                    )
-                else:
-                    cur.execute(
-                        """
-                        INSERT INTO ciudadanos (cedula, nombre, telefono, correo)
-                        VALUES (%s, %s, %s, %s)
-                        RETURNING id
-                        """,
-                        (
-                            datos["cedula"],
-                            datos["nombre"],
-                            datos.get("telefono"),
-                            datos.get("correo"),
-                        ),
-                    )
-                    ciudadano_id = cur.fetchone()[0]
+                        if fila:
+                            ciudadano_id = fila[0]
+                            cur.execute(
+                                """
+                                UPDATE ciudadanos
+                                SET nombre = %s,
+                                    telefono = COALESCE(telefono, %s),
+                                    correo = COALESCE(correo, %s)
+                                WHERE id = %s
+                                """,
+                                (
+                                    datos["nombre"],
+                                    datos.get("telefono"),
+                                    datos.get("correo"),
+                                    ciudadano_id,
+                                ),
+                            )
+                        else:
+                            cur.execute(
+                                """
+                                INSERT INTO ciudadanos
+                                    (cedula, nombre, telefono, correo)
+                                VALUES (%s, %s, %s, %s)
+                                RETURNING id
+                                """,
+                                (
+                                    datos["cedula"],
+                                    datos["nombre"],
+                                    datos.get("telefono"),
+                                    datos.get("correo"),
+                                ),
+                            )
+                            ciudadano_id = cur.fetchone()[0]
 
-                cur.execute(
-                    """
-                    INSERT INTO reportes
-                        (ciudadano_id, subcategoria_id, ubicacion, latitud,
-                         longitud, urgencia, descripcion)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    RETURNING id
-                    """,
-                    (
-                        ciudadano_id,
-                        subcategoria_id,
-                        datos["ubicacion"],
-                        datos["latitud"],
-                        datos["longitud"],
-                        datos["urgencia"],
-                        datos["descripcion"],
-                    ),
-                )
-                return cur.fetchone()[0]
+                        cur.execute(
+                            """
+                            INSERT INTO reportes
+                                (ciudadano_id, subcategoria_id,
+                                 codigo_seguimiento, ubicacion, latitud,
+                                 longitud, urgencia, descripcion)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                            RETURNING id
+                            """,
+                            (
+                                ciudadano_id,
+                                subcategoria_id,
+                                codigo,
+                                datos["ubicacion"],
+                                datos["latitud"],
+                                datos["longitud"],
+                                datos["urgencia"],
+                                datos["descripcion"],
+                            ),
+                        )
+                        return cur.fetchone()[0], codigo
+        except psycopg.errors.UniqueViolation as error:
+            restriccion = getattr(error.diag, "constraint_name", "") or ""
+            if "codigo_seguimiento" not in restriccion:
+                raise
+
+    raise psycopg.Error(
+        "No se pudo generar un código de seguimiento único"
+    )
 
 
 async def reverse_geocodificar(lat: float, lon: float) -> str | None:
@@ -3075,12 +3109,14 @@ async def chat(body: ChatRequest):
         guardado: bool = False,
         reporte_id: int | None = None,
         requiere_ubicacion: bool = False,
+        codigo_seguimiento: str | None = None,
     ) -> dict:
         return {
             "respuesta": respuesta,
             "datos": datos,
             "guardado": guardado,
             "reporte_id": reporte_id,
+            "codigo_seguimiento": codigo_seguimiento,
             "requiere_ubicacion": requiere_ubicacion,
             "seconds": round(time.perf_counter() - start, 2),
         }
@@ -3274,7 +3310,7 @@ async def chat(body: ChatRequest):
         )
         if subcategoria_id is not None:
             try:
-                reporte_id = await asyncio.to_thread(
+                reporte_id, codigo_seguimiento = await asyncio.to_thread(
                     guardar_reporte, datos, subcategoria_id
                 )
             except psycopg.OperationalError:
@@ -3288,8 +3324,16 @@ async def chat(body: ChatRequest):
                     content={"detail": "Error al guardar el reporte en PostgreSQL"},
                 )
             else:
-                respuesta = mensaje_cierre(reporte_id, datos)
-                return responder(respuesta, datos_vacios(), True, reporte_id)
+                respuesta = mensaje_cierre(
+                    reporte_id, datos, codigo_seguimiento
+                )
+                return responder(
+                    respuesta,
+                    datos_vacios(),
+                    True,
+                    reporte_id,
+                    codigo_seguimiento=codigo_seguimiento,
+                )
 
     datos["estado_flujo"] = "preguntando"
     pregunta = siguiente_pregunta(datos, catalogo)

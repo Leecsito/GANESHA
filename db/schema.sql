@@ -41,6 +41,8 @@ CREATE TABLE reportes (
     ciudadano_id    INTEGER NOT NULL REFERENCES ciudadanos(id),
     funcionario_id  INTEGER REFERENCES funcionarios(id),
     subcategoria_id INTEGER NOT NULL REFERENCES subcategorias(id),
+    codigo_seguimiento VARCHAR(16) NOT NULL UNIQUE
+                    CHECK (codigo_seguimiento ~ '^[A-HJKMNP-Z2-9]{5}-[A-HJKMNP-Z2-9]{5}$'),
     ubicacion       TEXT NOT NULL,
     latitud         DOUBLE PRECISION,
     longitud        DOUBLE PRECISION,

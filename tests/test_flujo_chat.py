@@ -170,7 +170,7 @@ class FlujoChatTest(unittest.IsolatedAsyncioTestCase):
     def guardar(self, datos, subcategoria_id):
         self.guardado = dict(datos)
         self.subcategoria_id = subcategoria_id
-        return 999
+        return 999, "K7M2P-Q9XR4"
 
     async def test_cedula_modulo_10(self):
         self.assertEqual(main.cedula_valida(CEDULA), CEDULA)
@@ -326,7 +326,9 @@ class FlujoChatTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(resultado["guardado"])
         self.assertEqual(resultado["reporte_id"], 999)
+        self.assertEqual(resultado["codigo_seguimiento"], "K7M2P-Q9XR4")
         self.assertIn("Reporte registrado", resultado["respuesta"])
+        self.assertIn("K7M2P-Q9XR4", resultado["respuesta"])
         self.assertNotIn("te avisaremos", resultado["respuesta"].lower())
         self.assertIn(
             main.normalizar_fecha_inicio("hace cuatro días"),
@@ -388,6 +390,74 @@ class FlujoChatTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("911", resultado["respuesta"])
         self.assertTrue(resultado["datos"]["alerta_seguridad"])
         self.assertEqual(resultado["datos"]["urgencia"], "alta")
+
+
+class CursorFalso:
+    def __init__(self):
+        self.consultas = []
+
+    def execute(self, sql, params=None):
+        self.consultas.append((sql, params))
+
+    def fetchone(self):
+        sql = self.consultas[-1][0]
+        if "INSERT INTO ciudadanos" in sql:
+            return (5,)
+        if "INSERT INTO reportes" in sql:
+            return (77,)
+        return None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class TransaccionFalsa:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class ConexionFalsa:
+    def __init__(self):
+        self.cursor_obj = CursorFalso()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def transaction(self):
+        return TransaccionFalsa()
+
+    def cursor(self):
+        return self.cursor_obj
+
+
+class CodigoSeguimientoTest(unittest.TestCase):
+    def test_formato_alfabeto_y_unicidad(self):
+        codigos = {main.generar_codigo_seguimiento() for _ in range(200)}
+        self.assertEqual(len(codigos), 200)
+        for codigo in codigos:
+            self.assertRegex(codigo, r"^[A-HJKMNP-Z2-9]{5}-[A-HJKMNP-Z2-9]{5}$")
+
+    def test_guardar_reporte_persiste_codigo(self):
+        conexion = ConexionFalsa()
+        with patch.object(main, "conectar", lambda: conexion):
+            reporte_id, codigo = main.guardar_reporte(estado_completo(), 7)
+        self.assertEqual(reporte_id, 77)
+        self.assertRegex(codigo, r"^[A-HJKMNP-Z2-9]{5}-[A-HJKMNP-Z2-9]{5}$")
+        insert = [
+            params
+            for sql, params in conexion.cursor_obj.consultas
+            if "INSERT INTO reportes" in sql
+        ][0]
+        self.assertEqual(insert[2], codigo)
 
 
 if __name__ == "__main__":

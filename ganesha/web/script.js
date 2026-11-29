@@ -344,6 +344,54 @@
       avisoEl.textContent = "";
     }
 
+    function mostrarCodigoSeguimiento(codigo) {
+      if (!codigo) return;
+
+      const card = document.createElement("section");
+      card.className = "codigo-card";
+      card.setAttribute("aria-label", "Código de seguimiento");
+
+      const texto = document.createElement("div");
+      texto.className = "codigo-texto";
+
+      const etiqueta = document.createElement("span");
+      etiqueta.className = "codigo-etiqueta";
+      etiqueta.textContent = "Código de seguimiento";
+
+      const valor = document.createElement("code");
+      valor.className = "codigo-valor";
+      valor.textContent = codigo;
+
+      const ayuda = document.createElement("p");
+      ayuda.className = "codigo-ayuda";
+      ayuda.textContent = "Guárdalo para consultar el avance de tu reporte en el portal público de transparencia.";
+
+      texto.append(etiqueta, valor, ayuda);
+
+      const boton = document.createElement("button");
+      boton.type = "button";
+      boton.className = "codigo-copiar";
+      boton.textContent = "Copiar";
+      boton.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(codigo);
+          boton.textContent = "Copiado";
+          setTimeout(() => { boton.textContent = "Copiar"; }, 2000);
+        } catch {
+          const rango = document.createRange();
+          rango.selectNodeContents(valor);
+          const seleccion = window.getSelection();
+          seleccion.removeAllRanges();
+          seleccion.addRange(rango);
+          boton.textContent = "Selecciona y copia";
+        }
+      });
+
+      card.append(texto, boton);
+      messagesEl.appendChild(card);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
     function usarUbicacion() {
       if (!navigator.geolocation) {
         mostrarAviso("Tu navegador no permite obtener la ubicación", "error");
@@ -420,6 +468,7 @@
 
         if (data.guardado) {
           mostrarAviso(data.reporte_id ? `Reporte #${data.reporte_id} registrado` : "Reporte registrado");
+          mostrarCodigoSeguimiento(data.codigo_seguimiento);
         }
       } catch (error) {
         // Si falla, se descarta el mensaje del historial y se devuelve al campo

@@ -150,6 +150,58 @@
       color: var(--muted);
     }
 
+    .codigo-card {
+      align-self: stretch;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 14px 16px;
+      border: 1px solid #2f5f9e;
+      border-radius: 12px;
+      background: #10233d;
+    }
+
+    .codigo-texto {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .codigo-etiqueta {
+      color: #9cc3ff;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .6px;
+      text-transform: uppercase;
+    }
+
+    .codigo-valor {
+      color: #fff;
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+    }
+
+    .codigo-ayuda {
+      margin: 0;
+      color: #a8b9d4;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .codigo-copiar {
+      flex: 0 0 auto;
+      padding: 8px 14px;
+      border-color: #3f7fce;
+      background: #1b4d8f;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
     .info {
       width: 100%;
       max-width: 860px;
