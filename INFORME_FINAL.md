@@ -3,6 +3,9 @@
 **Fecha:** 23/11/2026  
 **Alcance:** fases 1 a 4 del plan aprobado, migración de cédula y validación con `qwen2.5:3b`.
 
+> [!NOTE]
+> Este informe describe las fases anteriores a la separación en tres apps. La estructura, comandos y endpoints vigentes están en [DOCUMENTACION.md](DOCUMENTACION.md).
+
 ---
 
 ## 1. Archivos y funciones cambiados por fase
@@ -146,12 +149,15 @@ El script intercepta `guardar_reporte` para no insertar reportes de prueba.
 ### Aplicación
 
 ```powershell
-python -m uvicorn main:app --reload --port 8000
-python -m uvicorn admin:app --reload --port 8001
+python -m uvicorn ganesha.main:app --reload --port 8000
+python -m uvicorn admisha.admin:app --reload --port 8001
+python -m uvicorn viewesha.viewesha:app --reload --port 8002
 ```
 
 Chat: `http://127.0.0.1:8000`  
-Geoportal: `http://127.0.0.1:8001/geoportal/`
+Geoportal: `http://127.0.0.1:8001/geoportal/`  
+Dashboard: `http://127.0.0.1:8001/dashboard/`  
+Portal público: `http://127.0.0.1:8002`
 
 ### Estado dejado en PostgreSQL
 

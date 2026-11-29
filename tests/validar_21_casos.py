@@ -67,7 +67,7 @@ async def respuesta_natural(*args, **kwargs):
 
 def guardar(datos, subcategoria_id):
     CAPTURADO.append((datos.get("subcategoria"), datos.get("urgencia"), datos.get("descripcion")))
-    return 777
+    return 777, "K7M2P-Q9XR4"
 
 
 CAPTURADO = []

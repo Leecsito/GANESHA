@@ -1,19 +1,21 @@
 # GANESHA — Documentación Técnica
 
-**Tipo:** Aplicación web con frontend ciudadano, panel administrativo con geoportal en tiempo real, chat que extrae hechos y clasifica con el catálogo, cálculo de urgencia contextual por backend, cédula validada localmente y selección de ubicación exacta en mapa/GPS, sobre PostgreSQL para categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados
-**Backend:** FastAPI (Python)  
-**Frontend:** HTML, CSS y JavaScript estático organizado por componentes (sin frameworks; Leaflet para el mapa)  
+**Tipo:** Aplicación web dividida en tres apps sobre PostgreSQL: chat ciudadano (`ganesha`), geogestor administrativo con dashboard (`admisha`) y portal público de transparencia (`viewesha`)  
+**Backend:** FastAPI (Python), código compartido en `comun/`  
+**Frontend:** HTML, CSS y JavaScript estático organizado por componentes (sin frameworks; Leaflet, Leaflet.markercluster, Leaflet.heat y Chart.js por CDN)  
 **Motor de IA:** Ollama con modelos locales y salida estructurada JSON  
 **Base de datos:** PostgreSQL (`ganesha`): `categorias`, `subcategorias`, `ciudadanos`, `funcionarios`, `reportes` e `historial_estados`  
 **Entorno de ejecución:** Python 3.10+ (Windows / Linux)  
 **Control de versiones:** Git / GitHub (`Leecsito/GANESHA`)
 
 > [!IMPORTANT]
-> **Estado del esquema:** la base `ganesha` está en el esquema nuevo (6 tablas) y el backend del chat fue migrado al flujo conversacional por fases: `main.py` extrae hechos, clasifica con el catálogo, pregunta solo el contexto faltante, calcula la urgencia, redacta la descripción y exige cédula, nombre completo y punto exacto en el mapa o GPS. `ciudadanos.cedula` es `VARCHAR(10) NOT NULL UNIQUE`; las filas de prueba se regeneraron con cédulas sintéticas válidas. La tabla `personas` ya no existe. Las secciones 3-5 describen el flujo actual; la sección 6 documenta el esquema vigente y la sección 12 el panel administrativo (`admisha`) con su geoportal en vivo. El historial y los riesgos de la migración están en [AUDITORIA.md](AUDITORIA.md).
+> **Estado del esquema:** la base `ganesha` está en el esquema nuevo (6 tablas) y el backend del chat fue migrado al flujo conversacional por fases: `ganesha/main.py` extrae hechos, clasifica con el catálogo, pregunta solo el contexto faltante, calcula la urgencia, redacta la descripción y exige cédula, nombre completo y punto exacto en el mapa o GPS. `ciudadanos.cedula` es `VARCHAR(10) NOT NULL UNIQUE`; las filas de prueba se regeneraron con cédulas sintéticas válidas. La tabla `personas` ya no existe. Las secciones 3-5 describen el flujo actual; la sección 6 documenta el esquema vigente, la sección 12 el panel administrativo (`admisha`) y la sección 13 el portal público (`viewesha`). El historial y los riesgos de la migración están en [AUDITORIA.md](AUDITORIA.md).
 >
 > **Limitación de cédula:** la cédula se valida localmente con el algoritmo módulo 10 (provincia 01-24, tercer dígito &lt; 6 y verificador), pero **no se verifica contra el Registro Civil ni contra ninguna base externa**. La unicidad se garantiza con el índice de PostgreSQL.
 >
-> **Dos frontends:** `ganesha/` se ejecuta en el puerto 8000 con `main.py`; `admisha/` se ejecuta en el puerto 8001 con `admin.py`. El panel administrativo usa un WebSocket que consulta PostgreSQL cada 3 segundos para mostrar reportes nuevos sin recargar la página.
+> **Tres aplicaciones:** `ganesha/` se ejecuta en el puerto 8000 con `ganesha/main.py`; `admisha/` en el 8001 con `admisha/admin.py`; `viewesha/` en el 8002 con `viewesha/viewesha.py`. El código compartido (`.env` y conexión PostgreSQL) vive en `comun/`. El geoportal administrativo usa un WebSocket que consulta PostgreSQL cada 3 segundos y envía los reportes nuevos o modificados sin recargar la página.
+>
+> **Código de seguimiento:** cada reporte recibe un `codigo_seguimiento` público de 10 caracteres (formato `XXXXX-XXXXX`, alfabeto sin 0/O ni 1/I/L), generado con `secrets` y único en PostgreSQL. El ciudadano lo usa en `viewesha` junto con los últimos 4 dígitos de su cédula. El `id` numérico sigue siendo interno y nunca se expone en el portal público.
 
 ---
 
@@ -29,12 +31,12 @@
 | **Configuración** | `python-dotenv` | Carga de variables de entorno desde `.env` |
 | **Motor de IA** | Ollama (`/api/chat`) | Extracción de datos y generación de respuestas conversacionales |
 | **Modelo obligatorio** | `qwen2.5:3b` | Único modelo necesario para el funcionamiento mínimo; el selector admite otros opcionales |
-| **Frontend** | HTML5 + CSS3 + JavaScript vanilla + Leaflet | Chat ciudadano, login administrativo y geoportal con mapa de reportes |
+| **Frontend** | HTML5 + CSS3 + JavaScript vanilla + Leaflet + Chart.js | Chat ciudadano, login/geoportal/dashboard administrativo y portal público |
 | **Base de datos relacional** | PostgreSQL | Persistencia de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados |
 | **Control de versiones** | Git / GitHub | Repositorio `Leecsito/GANESHA` |
 
 > [!NOTE]
-> No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. Cada frontend está separado en componentes con `index.html`, `style.css` y `script.js`; Leaflet se carga por CDN únicamente para el mapa. El acceso a PostgreSQL se realiza con SQL parametrizado directo.
+> No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. Cada frontend está separado en componentes con `index.html`, `style.css` y `script.js`; Leaflet, Leaflet.markercluster, Leaflet.heat y Chart.js se cargan por CDN. El acceso a PostgreSQL se realiza con SQL parametrizado directo y la conexión común se centraliza en `comun/db.py`.
 
 ---
 
@@ -43,48 +45,64 @@
 ```
 GANESHA/
 │
-├── main.py                  # Backend ciudadano/chat (puerto 8000)
-├── admin.py                 # Backend administrativo, login y WebSocket (puerto 8001)
-├── DOCUMENTACION.md         # Documentación técnica central del proyecto
-├── INFORME_FINAL.md         # Informe de implementación y validación
-├── requirements.txt         # Dependencias del proyecto Python (sin versiones fijadas)
-├── .gitignore               # Excluye .env, __pycache__, entornos virtuales y archivos de editores
-├── .env                     # Contraseña de PostgreSQL (IGNORADO en Git)
+├── comun/                   # Código compartido por las 3 apps
+│   ├── __init__.py
+│   └── db.py                # .env, DB_CONFIG y conectar()
+│
+├── ganesha/                 # App 1: chat ciudadano (puerto 8000)
+│   ├── __init__.py
+│   ├── main.py
+│   └── web/                 # index.html, style.css, script.js
+│
+├── admisha/                 # App 2: geogestor administrativo (puerto 8001)
+│   ├── __init__.py
+│   ├── admin.py
+│   └── web/                 # login, geoportal/, dashboard/
+│       ├── index.html
+│       ├── style.css
+│       ├── script.js
+│       ├── geoportal/
+│       └── dashboard/
+│
+├── viewesha/                # App 3: portal público (puerto 8002)
+│   ├── __init__.py
+│   ├── viewesha.py
+│   └── web/                 # index.html, style.css, script.js, consulta/
+│       ├── index.html
+│       ├── style.css
+│       ├── script.js
+│       └── consulta/
 │
 ├── db/                      # Esquema, migraciones y seed de prueba
 │   ├── schema.sql
 │   ├── migracion_urgencia.sql
 │   ├── migracion_cedula.sql
+│   ├── migracion_codigo_seguimiento.sql
 │   └── seed_test.sql
 │
 ├── tests/                   # Pruebas unittest y validación de 21 casos
 │   ├── test_flujo_chat.py
+│   ├── test_viewesha_privacidad.py
 │   └── validar_21_casos.py
 │
-├── ganesha/                 # Frontend ciudadano
-│   ├── index.html
-│   ├── style.css
-│   └── script.js
-│
-└── admisha/                 # Frontend administrativo
-    ├── index.html           # Login
-    ├── style.css
-    ├── script.js
-    └── geoportal/           # Componente del geoportal
-        ├── index.html
-        ├── style.css
-        └── script.js
+├── DOCUMENTACION.md
+├── INFORME_FINAL.md
+├── requirements.txt
+├── .gitignore
+└── .env                     # Contraseña de PostgreSQL (IGNORADO en Git)
 ```
 
 ### Convención de archivos
 
 | Archivo | Rol | Se versiona |
 |---------|-----|-------------|
-| `main.py` | Backend del chat y servidor del frontend ciudadano | Sí |
-| `admin.py` | Backend del login administrativo, API y WebSocket | Sí |
-| `ganesha/index.html`, `style.css`, `script.js` | Componente del frontend ciudadano | Sí |
-| `admisha/index.html`, `style.css`, `script.js` | Componente de login administrativo | Sí |
-| `admisha/geoportal/` | Componente del geoportal (mapa y reportes en vivo) | Sí |
+| `comun/db.py` | Carga de `.env`, `DB_CONFIG` y `conectar()` compartidos | Sí |
+| `ganesha/main.py` | Backend del chat y servidor de `ganesha/web/` | Sí |
+| `admisha/admin.py` | Login, API de gestión, dashboard y WebSocket | Sí |
+| `viewesha/viewesha.py` | Backend de solo lectura del portal público | Sí |
+| `ganesha/web/` | Componente del chat ciudadano | Sí |
+| `admisha/web/` | Login, geoportal y dashboard administrativos | Sí |
+| `viewesha/web/` | Portal público y consulta "Mi reporte" | Sí |
 | `db/` | Esquema, migraciones y seed de prueba | Sí |
 | `tests/` | Pruebas `unittest` y validación de 21 casos | Sí |
 | `INFORME_FINAL.md` | Informe de implementación y validación | Sí |
@@ -100,7 +118,7 @@ GANESHA/
 
 ```
 ┌────────────────────────────────────────────────────────────────────┐
-│                      Navegador (ganesha/)                          │
+│                      Navegador (ganesha/web/)                       │
 │  - Historial de conversación en memoria (`history`)                │
 │  - Datos acumulados del reporte (`datos`)                          │
 │  - Selector de modelo / Limpiar chat                               │
@@ -109,7 +127,7 @@ GANESHA/
                                 │ { model, messages, datos }
                                 ▼
 ┌────────────────────────────────────────────────────────────────────┐
-│                         FastAPI (main.py)                          │
+│                         FastAPI (ganesha/main.py)                  │
 │                                                                    │
 │  1. Carga el catálogo de categorías/subcategorías desde PostgreSQL │
 │  2. Recorta la conversación al reporte actual                      │
@@ -146,7 +164,7 @@ GANESHA/
 9. **Urgencia y descripción:** `evaluar_urgencia()` calcula solo en backend: base de la subcategoría; peligro inmediato = alta; personas vulnerables, varios afectados o bloqueo = al menos media; la base nunca se rebaja. `redactar_descripcion()` compone la descripción en tercera persona con fecha absoluta, hechos fusionados y contexto.
 10. **Preguntas:** `siguiente_pregunta()` devuelve una sola pregunta por turno, en orden natural, sin términos técnicos y sin repetir campos ya resueltos. `generar_respuesta_natural()` solo reformula esa pregunta; si la respuesta no cumple las validaciones, se usa la frase determinista.
 11. **Guardado:** `puede_guardar()` exige cédula válida, nombre completo, ubicación, punto en Riobamba, hechos, contexto (o “no precisado”), subcategoría válida, urgencia y descripción útil. `guardar_reporte()` reutiliza el ciudadano por cédula o lo crea, y crea el reporte en una transacción. El reporte nace con `estado = 'pendiente'` y `funcionario_id = NULL`.
-12. **Respuesta:** se devuelve `respuesta`, `datos`, `guardado`, `reporte_id`, `requiere_ubicacion` y `seconds`. Tras guardar, `datos` vuelve al estado vacío. El cierre no promete notificaciones inexistentes.
+12. **Respuesta:** se devuelve `respuesta`, `datos`, `guardado`, `reporte_id`, `codigo_seguimiento`, `requiere_ubicacion` y `seconds`. Tras guardar, `datos` vuelve al estado vacío. El cierre no promete notificaciones inexistentes e indica guardar el código público para consultar el reporte en `viewesha`.
 
 ### C. Máquina de Estados Lógica
 
@@ -163,7 +181,7 @@ Entrada
        ├─ descripción + urgencia calculadas por backend
        └─ puede_guardar
             ├─ sí ──► reutilizar/crear ciudadano por cédula + INSERT reporte
-            │         └─ “Reporte registrado #N” (sin promesas falsas)
+            │         └─ “Reporte registrado #N” + código de seguimiento
             └─ no ──► conservar datos y pedir lo que falta
 ```
 
@@ -174,16 +192,18 @@ Entrada
 
 ## 4. Módulos y Componentes en Detalle
 
-### [Backend] `main.py`
+### [Backend] `ganesha/main.py`
 
 #### Configuración y constantes
 
 | Constante | Valor | Descripción |
 |-----------|-------|-------------|
-| `BASE_DIR` | Directorio de `main.py` | Base para resolver `.env` y `ganesha/` |
+| `BASE_DIR` | Directorio de `ganesha/main.py` | Base para resolver `web/` |
+| `WEB_DIR` | `BASE_DIR / "web"` | Carpeta del frontend ciudadano |
 | `OLLAMA_URL` | `http://127.0.0.1:11434/api/chat` | Endpoint de chat de Ollama (IPv4 para evitar problemas con `::1`) |
-| `GANESHA_DIR` | `BASE_DIR / "ganesha"` | Carpeta del frontend ciudadano |
-| `DB_CONFIG` | host `localhost`, puerto `5432`, db `ganesha`, user `postgres`, password desde `.env`, `connect_timeout` 5 s | Configuración de PostgreSQL |
+| `DB_CONFIG` | En `comun/db.py` | Configuración compartida de PostgreSQL; password desde `.env` |
+| `ALFABETO_CODIGO` | `ABCDEFGHJKMNPQRSTUVWXYZ23456789` | Alfabeto sin 0/O ni 1/I/L para el código de seguimiento |
+| `LARGO_CODIGO` | `10` | Diez caracteres públicos, separados como `XXXXX-XXXXX` |
 | `EXTRACCION_PROMPT` | Prompt de extracción | Extrae hechos y clasificación sin conversar, sin pedir datos, sin urgencia y sin coordenadas |
 | `RESPUESTA_PROMPT` | Prompt de redacción | Reformula una sola pregunta elegida por el backend; prohíbe términos técnicos y promesas falsas |
 | `construir_format(catalogo)` | JSON Schema dinámico | Enums de categorías/subcategorías, cédula, contexto, hechos, riesgo y banderas de emergencia/alcance |
@@ -230,21 +250,22 @@ Entrada
 | `redactar_descripcion()` | Texto oficial en tercera persona, fecha absoluta, hechos y contexto |
 | `descripcion_util()` | Rechaza no-respuestas, preguntas y textos demasiado cortos |
 | `mensajes_persona_actual(messages)` | Descarta la conversación anterior al último `"Reporte registrado"` |
+| `generar_codigo_seguimiento()` | Genera `XXXXX-XXXXX` con `secrets` y el alfabeto sin caracteres ambiguos |
+| `guardar_reporte(datos, subcategoria_id)` | Reutiliza/crea ciudadano e inserta reporte con `codigo_seguimiento`; reintenta si choca el índice único |
 | `generar_respuesta_natural(..., pregunta, campo)` | Reformula una sola pregunta; valida términos, repetición, longitud y foco |
-| `guardar_reporte(datos, subcategoria_id)` | Reutiliza/crea ciudadano por cédula y crea el reporte en una transacción |
 
 #### Endpoints
 
 | Método | Ruta | Descripción | Respuesta |
 |--------|------|-------------|-----------|
-| `GET` | `/` | Sirve `ganesha/index.html` | HTML |
+| `GET` | `/` | Sirve `ganesha/web/index.html` | HTML |
 | `GET` | `/style.css`, `/script.js` | Archivos del frontend ciudadano | CSS / JS |
-| `POST` | `/chat` | Carga catálogo, detecta emergencia/alcance, extrae hechos, pregunta una cosa por turno y guarda si está listo | JSON |
+| `POST` | `/chat` | Carga catálogo, detecta emergencia/alcance, extrae hechos, pregunta una cosa por turno y guarda si está listo; devuelve el código de seguimiento | JSON |
 | `GET` | `/docs` | Swagger UI automática de FastAPI | HTML |
 | `GET` | `/redoc` | ReDoc automática de FastAPI | HTML |
 
 > [!NOTE]
-> El frontend ciudadano se sirve con `StaticFiles` desde `ganesha/`. El chat ya usa el esquema vigente: `ciudadanos` y `reportes`. El panel administrativo (`admin.py`, puerto 8001) es independiente y consulta las mismas tablas.
+> El frontend ciudadano se sirve con `StaticFiles` desde `ganesha/web/`. El chat usa el esquema vigente: `ciudadanos` y `reportes`. Los paneles administrativo (`admisha/admin.py`, puerto 8001) y público (`viewesha/viewesha.py`, puerto 8002) son independientes y comparten la conexión de `comun/`.
 
 ---
 
@@ -340,7 +361,7 @@ Los campos de `datos` son:
 
 ```json
 {
-  "respuesta": "Reporte registrado con el número #19. El equipo municipal lo revisará. Si necesita más información, podrá contactarte por el teléfono o correo que dejaste.",
+  "respuesta": "Reporte registrado con el número #19. Tu código de seguimiento es K7M2P-Q9XR4. Guárdalo: lo necesitarás para consultar el avance de tu reporte en el portal público de transparencia. El equipo municipal lo revisará.",
   "datos": {
     "cedula": null,
     "nombre": null,
@@ -349,6 +370,7 @@ Los campos de `datos` son:
   },
   "guardado": true,
   "reporte_id": 19,
+  "codigo_seguimiento": "K7M2P-Q9XR4",
   "requiere_ubicacion": false,
   "seconds": 18.01
 }
@@ -356,10 +378,11 @@ Los campos de `datos` son:
 
 | Campo | Tipo | Descripción |
 |-------|------|-------------|
-| `respuesta` | TEXT | Burbuja del asistente; el cierre no promete notificaciones inexistentes |
+| `respuesta` | TEXT | Burbuja del asistente; el cierre conserva `"Reporte registrado"`, muestra el código y no promete notificaciones inexistentes |
 | `datos` | OBJECT | Estado actualizado; tras guardar vuelve a `datos_vacios()` |
 | `guardado` | BOOLEAN | `true` solo si se insertó una fila en `reportes` |
-| `reporte_id` | INTEGER \| NULL | `id` del reporte creado; `null` si aún no se guardó |
+| `reporte_id` | INTEGER \| NULL | `id` interno del reporte creado; `null` si aún no se guardó |
+| `codigo_seguimiento` | TEXT \| NULL | Código público `XXXXX-XXXXX` para consultar en `viewesha`; `null` si aún no se guardó |
 | `requiere_ubicacion` | BOOLEAN | `true` si falta el punto y la pregunta pendiente es ubicación/mapa; el frontend muestra la tarjeta |
 | `seconds` | REAL | Tiempo total del endpoint (IA + base de datos) |
 
@@ -463,6 +486,7 @@ funcionarios (1) ──< historial_estados (N)
 | `ciudadano_id` | `INTEGER` | NOT NULL, FK → `ciudadanos(id)` | Ciudadano que crea el reporte |
 | `funcionario_id` | `INTEGER` | NULL, FK → `funcionarios(id)` | Funcionario asignado, si existe |
 | `subcategoria_id` | `INTEGER` | NOT NULL, FK → `subcategorias(id)` | Subcategoría del problema |
+| `codigo_seguimiento` | `VARCHAR(16)` | NOT NULL, UNIQUE, CHECK `^[A-HJKMNP-Z2-9]{5}-[A-HJKMNP-Z2-9]{5}$` | Código público para consultar en `viewesha`; se genera con `secrets` |
 | `ubicacion` | `TEXT` | NOT NULL | Dirección o descripción del lugar |
 | `latitud` | `DOUBLE PRECISION` | NULL | Coordenada geográfica |
 | `longitud` | `DOUBLE PRECISION` | NULL | Coordenada geográfica |
@@ -523,6 +547,8 @@ CREATE TABLE reportes (
     ciudadano_id   INTEGER NOT NULL REFERENCES ciudadanos(id),
     funcionario_id INTEGER REFERENCES funcionarios(id),
     subcategoria_id INTEGER NOT NULL REFERENCES subcategorias(id),
+    codigo_seguimiento VARCHAR(16) NOT NULL UNIQUE
+                    CHECK (codigo_seguimiento ~ '^[A-HJKMNP-Z2-9]{5}-[A-HJKMNP-Z2-9]{5}$'),
     ubicacion      TEXT NOT NULL,
     latitud        DOUBLE PRECISION,
     longitud       DOUBLE PRECISION,
@@ -567,18 +593,19 @@ La distribución de `urgencia_base` quedó en **15 altas, 24 medias y 16 bajas**
 - `reportes.subcategoria_id` es obligatorio; la antigua columna `reportes.tipo` ya no existe.
 - `funcionarios.correo` es único. `reportes.funcionario_id` es opcional; en `historial_estados` el funcionario es obligatorio.
 - `reportes.urgencia` y `reportes.estado` tienen `CHECK`; `historial_estados.estado_nuevo` no lo tiene actualmente.
+- `reportes.codigo_seguimiento` es `NOT NULL`, `UNIQUE` y tiene `CHECK` de formato. Lo genera `guardar_reporte()` con `secrets`; si el índice único choca, reintenta hasta 5 veces. La migración de dos etapas está en `db/migracion_codigo_seguimiento.sql` (columna nullable + único, relleno aleatorio, `SET NOT NULL`).
 - `password_hash` debe almacenar un hash, nunca una contraseña en texto plano.
 - Las claves foráneas no tienen índices explícitos; conviene añadirlos para consultas por ciudadano, reporte o funcionario.
 - El chat captura `cedula`, `nombre` completo, `telefono`/`correo` opcionales, contexto (afectados, desde cuándo, vulnerables, bloqueo, solicitud), `subcategoria`, `ubicacion`, `riesgo` y `descripcion`. La `urgencia` final la calcula solo el backend.
 - `ciudadanos.cedula` es única y obligatoria. La migración de dos etapas está en `db/migracion_cedula.sql`; la validación módulo 10 es local y **no consulta el Registro Civil**.
-- Las cédulas de `db/seed_test.sql` son sintéticas y válidas para pruebas; se regeneraron al aplicar la migración.
+- Las cédulas de `db/seed_test.sql` son sintéticas y válidas para pruebas; se regeneraron al aplicar la migración. El seed también asigna códigos `codigo_seguimiento` fijos y únicos a los 15 reportes de ejemplo.
 - `personas` ya no existe. El backend del chat ya inserta en `ciudadanos` y `reportes`; `funcionario_id` queda en `NULL` hasta que un funcionario atienda el reporte.
 
 ---
 
 ## 7. Frontend ciudadano (`ganesha/`)
 
-El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/script.js`. Se sirve en el puerto 8000 mediante `main.py`.
+El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web/script.js`. Se sirve en el puerto 8000 mediante `ganesha/main.py`.
 
 ### A. Estado en memoria
 
@@ -615,7 +642,7 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 1. **Saludo inicial:** invita a describir el problema con palabras; no pide categoría, urgencia ni nombre de entrada.
 2. **Envío:** al enviar, se añade el mensaje del usuario a `history`, se pinta su burbuja y aparece `"Pensando..."`.
 3. **Petición:** `fetch("/chat")` envía `{ model, messages, datos, evento }`. `evento="ubicacion_confirmada"` se usa al confirmar el mapa.
-4. **Éxito:** actualiza `datos`, reemplaza la burbuja temporal por la respuesta y muestra `modelo · N s`. Si `requiere_ubicacion` es `true`, inserta la tarjeta de ubicación. Si `guardado` es `true`, muestra `✓ Reporte #N registrado` y retira la tarjeta.
+4. **Éxito:** actualiza `datos`, reemplaza la burbuja temporal por la respuesta y muestra `modelo · N s`. Si `requiere_ubicacion` es `true`, inserta la tarjeta de ubicación. Si `guardado` es `true`, muestra `✓ Reporte #N registrado`, retira la tarjeta e inserta una tarjeta visible con el `codigo_seguimiento` y un botón **Copiar** (Clipboard API).
 5. **Error:** elimina las burbujas temporales, revierte `history`, devuelve el texto al input y muestra una burbuja roja.
 6. **Limpiar chat:** reinicia `history`, `datos`, mensajes, aviso y mapa.
 7. **Panel de estado:** muestra nombre, cédula y contacto, el problema en lenguaje natural, ubicación, desde cuándo, afectados, personas vulnerables, peligro y punto marcado. **No muestra categoría, subcategoría ni urgencia como campos pendientes.**
@@ -638,13 +665,14 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 | Botón `✓ Confirmar ubicación` | Envía el evento `ubicacion_confirmada` al chat |
 | Botón `Limpiar chat` | Reinicia la conversación, el estado y el mapa |
 | Panel de datos | Resumen en lenguaje natural con `white-space: pre-line`; sin campos técnicos |
+| Código de seguimiento | Tarjeta posterior al cierre con el código, indicación de guardarlo y botón `Copiar` |
 | Avisos | Icono `✓` solo para éxito; `!` para errores o advertencias |
 | Burbujas | `textContent` en lugar de `innerHTML` para evitar inyección de HTML |
 | Responsive | Ancho máximo de 860 px y adaptación a móviles por debajo de 600 px |
 | Accesibilidad | `aria-live="polite"` en mensajes y avisos, `aria-label` en el selector |
 
 > [!NOTE]
-> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial y los datos en curso. La persistencia real está en PostgreSQL: `ciudadanos` y `reportes`. El panel administrativo del puerto 8001 consulta las mismas tablas.
+> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial y los datos en curso. La persistencia real está en PostgreSQL: `ciudadanos` y `reportes`. El geoportal y el dashboard del puerto 8001 y el portal público del puerto 8002 consultan las mismas tablas.
 
 ---
 
@@ -662,10 +690,11 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 10. **Una pregunta por turno:** `siguiente_pregunta()` usa `pregunta_pendiente`, `campos_preguntados` e `intentos`; no repite campos resueltos. Tras dos “no sé” en contexto registra `no precisado` (riesgo `no_determinado`) y sigue.
 11. **Descripción oficial:** `redactar_descripcion()` usa tercera persona, hechos fusionados, fecha de inicio absoluta, afectados, vulnerables, peligro, bloqueo, solicitud, fecha del reporte y coordenadas. No usa “hace X días” como única referencia.
 12. **Confirmación selectiva:** solo ante baja confianza, ambigüedad u “Otros”. En casos claros se guarda y confirma en el mismo turno.
-13. **Cierre veraz:** se informa el número de reporte y que el equipo municipal lo revisará. No se promete contacto si no hay teléfono/correo ni notificaciones que el sistema no implementa.
+13. **Cierre veraz:** se informa el número de reporte, se muestra el `codigo_seguimiento` y se indica guardarlo para consultarlo en `viewesha`. No se promete contacto si no hay teléfono/correo ni notificaciones que el sistema no implementa.
 14. **Anti-repetición:** `validar_respuesta()` exige una pregunta, prohíbe términos técnicos, promesas falsas, respuestas largas, inicio con “Entiendo” y alta similitud con el último mensaje del ciudadano. Si falla, se usa la pregunta determinista.
-15. **Persistencia transaccional:** `guardar_reporte()` reutiliza/crea ciudadano e inserta el reporte en `conn.transaction()` con parámetros `%s`. El reporte nace con `estado = 'pendiente'`, `funcionario_id = NULL` y `creado_en = NOW()`.
+15. **Persistencia transaccional:** `guardar_reporte()` reutiliza/crea ciudadano e inserta el reporte en `conn.transaction()` con parámetros `%s`. El reporte nace con `estado = 'pendiente'`, `funcionario_id = NULL`, `creado_en = NOW()` y un `codigo_seguimiento` único generado con `secrets`. El `id` numérico queda para uso interno.
 16. **Sin historial en el alta:** el chat no escribe en `historial_estados` porque `funcionario_id` es `NOT NULL`.
+17. **Privacidad pública:** `viewesha` solo lee y nunca devuelve cédula, nombre, contactos, ids numéricos, funcionario ni descripción completa en el panel. La consulta por código + últimos 4 de cédula sí muestra la descripción solo al dueño del reporte.
 
 ---
 
@@ -679,7 +708,7 @@ El chat se separó en `ganesha/index.html`, `ganesha/style.css` y `ganesha/scrip
 | PostgreSQL | 13 o superior, con una base de datos llamada `ganesha` |
 | Ollama | 0.5 o superior, instalado y en ejecución en `http://127.0.0.1:11434` |
 | Modelo | `qwen2.5:3b` descargado (**obligatorio**); los demás modelos del selector son opcionales |
-| Internet | Necesario para cargar el mapa Leaflet/OpenStreetMap del chat y del geoportal; la geocodificación inversa es opcional |
+| Internet | Necesario para cargar Leaflet/OpenStreetMap, Leaflet.markercluster, Leaflet.heat y Chart.js del chat, geoportal, dashboard y portal público; la geocodificación inversa es opcional |
 
 ### B. Preparación del entorno
 
@@ -742,6 +771,8 @@ CREATE TABLE reportes (
     ciudadano_id   INTEGER NOT NULL REFERENCES ciudadanos(id),
     funcionario_id INTEGER REFERENCES funcionarios(id),
     subcategoria_id INTEGER NOT NULL REFERENCES subcategorias(id),
+    codigo_seguimiento VARCHAR(16) NOT NULL UNIQUE
+                    CHECK (codigo_seguimiento ~ '^[A-HJKMNP-Z2-9]{5}-[A-HJKMNP-Z2-9]{5}$'),
     ubicacion      TEXT NOT NULL,
     latitud        DOUBLE PRECISION,
     longitud       DOUBLE PRECISION,
@@ -766,7 +797,7 @@ CREATE TABLE historial_estados (
 > La base aplicada incluye las 10 categorías y 55 subcategorías de referencia de la sección 6.3. Si se recrea la base desde cero, hay que cargar ese seed; sin subcategorías no se pueden crear reportes.
 
 > [!TIP]
-> El DDL completo está versionado en `db/schema.sql`. Para bases existentes, `db/migracion_urgencia.sql` agrega `subcategorias.urgencia_base` y `db/migracion_cedula.sql` agrega la cédula en dos etapas (nullable + único, luego `SET NOT NULL` después del backfill). Para pruebas del geoportal, `db/seed_test.sql` carga 3 funcionarios, 8 ciudadanos con cédulas sintéticas válidas y 15 reportes con coordenadas. Ese archivo es solo para desarrollo y asume una base recién creada.
+> El DDL completo está versionado en `db/schema.sql`. Para bases existentes, `db/migracion_urgencia.sql` agrega `subcategorias.urgencia_base`, `db/migracion_cedula.sql` agrega la cédula en dos etapas y `db/migracion_codigo_seguimiento.sql` agrega `reportes.codigo_seguimiento` (nullable + único, relleno aleatorio y `SET NOT NULL`). Para pruebas del geoportal, `db/seed_test.sql` carga 3 funcionarios, 8 ciudadanos con cédulas sintéticas válidas y 15 reportes con coordenadas y códigos de seguimiento. Ese archivo es solo para desarrollo y asume una base recién creada.
 
 > [!IMPORTANT]
 > Este es el esquema vigente. El backend del chat ya fue migrado: `guardar_reporte()` inserta en `ciudadanos` y `reportes`. El panel administrativo consulta las mismas tablas.
@@ -778,7 +809,7 @@ DB_PASSWORD=tu_contraseña_de_postgres
 ```
 
 > [!IMPORTANT]
-> `.env` está incluido en `.gitignore` y **nunca** debe subirse al repositorio. El código solo lee `DB_PASSWORD`; el resto de parámetros de conexión (`host`, `port`, `dbname`, `user`) está definido en `DB_CONFIG` dentro de `main.py` y `admin.py`.
+> `.env` está incluido en `.gitignore` y **nunca** debe subirse al repositorio. El código solo lee `DB_PASSWORD`; el resto de parámetros de conexión (`host`, `port`, `dbname`, `user`) está definido en `DB_CONFIG` dentro de `comun/db.py` y lo usan las tres apps.
 
 ### D. Preparar Ollama
 
@@ -837,22 +868,28 @@ ollama list
 
 ### E. Ejecutar las aplicaciones
 
-Cada frontend tiene su propio servidor y puerto:
+Cada app tiene su propio servidor y puerto:
 
 ```bash
-# Terminal 1: frontend ciudadano (ganesha)
-python -m uvicorn main:app --reload --port 8000
+# Terminal 1: chat ciudadano (ganesha)
+python -m uvicorn ganesha.main:app --reload --port 8000
 
-# Terminal 2: panel administrativo (admisha)
-python -m uvicorn admin:app --reload --port 8001
+# Terminal 2: geogestor administrativo (admisha)
+python -m uvicorn admisha.admin:app --reload --port 8001
+
+# Terminal 3: portal público de transparencia (viewesha)
+python -m uvicorn viewesha.viewesha:app --reload --port 8002
 ```
 
 Abrir en el navegador:
 
 ```
-http://127.0.0.1:8000          # chat ciudadano (ganesha)
-http://127.0.0.1:8001          # login administrativo (admisha)
-http://127.0.0.1:8001/geoportal/  # geoportal (requiere login)
+http://127.0.0.1:8000              # chat ciudadano (ganesha)
+http://127.0.0.1:8001              # login administrativo (admisha)
+http://127.0.0.1:8001/geoportal/   # geoportal y gestión (requiere login)
+http://127.0.0.1:8001/dashboard/   # dashboard administrativo (requiere login)
+http://127.0.0.1:8002              # portal público de transparencia (viewesha)
+http://127.0.0.1:8002/consulta/    # consulta "Mi reporte" por código
 ```
 
 Credenciales de prueba del panel administrativo:
@@ -867,6 +904,7 @@ Documentación interactiva de las APIs:
 ```
 http://127.0.0.1:8000/docs
 http://127.0.0.1:8001/docs
+http://127.0.0.1:8002/docs
 ```
 
 ### F. Uso del chat
@@ -876,8 +914,9 @@ http://127.0.0.1:8001/docs
 3. El panel inferior muestra un resumen natural: nombre/cédula/contacto, problema, ubicación, desde cuándo, afectados, personas vulnerables, peligro y punto marcado.
 4. Cuando el chat pida la ubicación, aparecerá una tarjeta. Busca la dirección, toca el mapa o pulsa **📍 Usar mi ubicación**; luego **✓ Confirmar ubicación**.
 5. El chat pide cédula y nombre completo si no los tiene. La cédula se valida localmente; si ya existe, se reutiliza el ciudadano. Teléfono y correo son opcionales.
-6. Cuando el contexto esté completo, el backend calcula urgencia, redacta la descripción y guarda. Aparecerá `✓ Reporte #N registrado`; si hay ambigüedad u “Otros”, pedirá una confirmación breve antes.
-7. Usar `Limpiar chat` para reiniciar conversación, estado y mapa.
+6. Cuando el contexto esté completo, el backend calcula urgencia, redacta la descripción y guarda. Aparecerá `✓ Reporte #N registrado` junto con la tarjeta del código de seguimiento; si hay ambigüedad u “Otros”, pedirá una confirmación breve antes.
+7. Guardar el código de seguimiento y usarlo en `http://127.0.0.1:8002/consulta/` junto con los últimos 4 dígitos de la cédula.
+8. Usar `Limpiar chat` para reiniciar conversación, estado y mapa.
 
 > [!NOTE]
 > Si Ollama no está corriendo, el backend responde `503`; si PostgreSQL no está disponible, también. Una emergencia real responde con el 911 y no crea un reporte. El mapa Leaflet necesita internet para los tiles de OpenStreetMap; la geocodificación inversa es opcional. La cédula **no se verifica contra el Registro Civil**.
@@ -897,28 +936,33 @@ curl -X POST http://127.0.0.1:8000/chat \
 | Variable / Constante | Ubicación | Valor por defecto | Descripción |
 |----------------------|-----------|-------------------|-------------|
 | `DB_PASSWORD` | `.env` | — (obligatoria) | Contraseña del usuario `postgres` |
-| `DB_CONFIG["host"]` | `main.py` / `admin.py` | `localhost` | Host de PostgreSQL |
-| `DB_CONFIG["port"]` | `main.py` / `admin.py` | `5432` | Puerto de PostgreSQL |
-| `DB_CONFIG["dbname"]` | `main.py` / `admin.py` | `ganesha` | Nombre de la base de datos |
-| `DB_CONFIG["user"]` | `main.py` / `admin.py` | `postgres` | Usuario de PostgreSQL |
-| `DB_CONFIG["connect_timeout"]` | `main.py` / `admin.py` | `5` s | Timeout de conexión a la base de datos |
-| `OLLAMA_URL` | `main.py` | `http://127.0.0.1:11434/api/chat` | Endpoint de Ollama (IPv4) |
-| `NOMINATIM_REVERSE_URL` | `main.py` | `https://nominatim.openstreetmap.org/reverse` | Etiqueta textual para un punto GPS (opcional) |
-| Buscador de direcciones | `ganesha/script.js` | `https://nominatim.openstreetmap.org/search` | Búsqueda de direcciones desde la tarjeta del mapa |
-| `viewbox` del buscador | `ganesha/script.js` | `-78.75,-1.60,-78.58,-1.75` | Limita los resultados al área de Riobamba |
-| `RIOBAMBA_LAT_MIN/MAX` | `main.py` | `-1.75` / `-1.60` | Límite de latitud para validar el punto |
-| `RIOBAMBA_LON_MIN/MAX` | `main.py` | `-78.75` / `-78.58` | Límite de longitud para validar el punto |
-| Timeout de Ollama | `main.py` | `120` s | Timeout de `httpx.AsyncClient` en ambas llamadas |
-| Timeout de geocodificación inversa | `main.py` | `12` s | Timeout de Nominatim |
-| `temperature` | `main.py` | `0` extracción / `0.35` redacción | Determinismo en extracción y variedad controlada en la respuesta |
-| `num_predict` | `main.py` | `400` extracción / `120` redacción | Límite de generación para evitar respuestas largas |
+| `DB_CONFIG["host"]` | `comun/db.py` | `localhost` | Host de PostgreSQL |
+| `DB_CONFIG["port"]` | `comun/db.py` | `5432` | Puerto de PostgreSQL |
+| `DB_CONFIG["dbname"]` | `comun/db.py` | `ganesha` | Nombre de la base de datos |
+| `DB_CONFIG["user"]` | `comun/db.py` | `postgres` | Usuario de PostgreSQL |
+| `DB_CONFIG["connect_timeout"]` | `comun/db.py` | `5` s | Timeout de conexión a la base de datos |
+| `OLLAMA_URL` | `ganesha/main.py` | `http://127.0.0.1:11434/api/chat` | Endpoint de Ollama (IPv4) |
+| `NOMINATIM_REVERSE_URL` | `ganesha/main.py` | `https://nominatim.openstreetmap.org/reverse` | Etiqueta textual para un punto GPS (opcional) |
+| Buscador de direcciones | `ganesha/web/script.js` | `https://nominatim.openstreetmap.org/search` | Búsqueda de direcciones desde la tarjeta del mapa |
+| `viewbox` del buscador | `ganesha/web/script.js` | `-78.75,-1.60,-78.58,-1.75` | Limita los resultados al área de Riobamba |
+| `RIOBAMBA_LAT_MIN/MAX` | `ganesha/main.py` | `-1.75` / `-1.60` | Límite de latitud para validar el punto |
+| `RIOBAMBA_LON_MIN/MAX` | `ganesha/main.py` | `-78.75` / `-78.58` | Límite de longitud para validar el punto |
+| Timeout de Ollama | `ganesha/main.py` | `120` s | Timeout de `httpx.AsyncClient` en ambas llamadas |
+| Timeout de geocodificación inversa | `ganesha/main.py` | `12` s | Timeout de Nominatim |
+| `temperature` | `ganesha/main.py` | `0` extracción / `0.35` redacción | Determinismo en extracción y variedad controlada en la respuesta |
+| `num_predict` | `ganesha/main.py` | `400` extracción / `120` redacción | Límite de generación para evitar respuestas largas |
+| `ALFABETO_CODIGO` | `ganesha/main.py` | `ABCDEFGHJKMNPQRSTUVWXYZ23456789` | Alfabeto sin 0/O ni 1/I/L |
+| `LARGO_CODIGO` | `ganesha/main.py` | `10` | Caracteres del código público (formato `XXXXX-XXXXX`) |
 | Migración de cédula | `db/migracion_cedula.sql` | — | Columna nullable + único + CHECK; la segunda fase `SET NOT NULL` se aplica tras el backfill |
-| Modelo por defecto | `main.py` / frontend | `qwen2.5:3b` | Modelo usado si el cliente no envía otro |
-| Modelos del selector | `ganesha/index.html` | `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b` | Deben existir en Ollama para funcionar |
-| `ADMISHA_DIR` | `admin.py` | `BASE_DIR / "admisha"` | Carpeta estática del panel |
-| Intervalo WebSocket | `admin.py` | `3` s | Consulta de reportes nuevos |
-| Puerto ciudadano | `uvicorn main:app` | `8000` | Chat y frontend `ganesha/` |
-| Puerto administrativo | `uvicorn admin:app` | `8001` | Login y geoportal `admisha/` |
+| Migración de código | `db/migracion_codigo_seguimiento.sql` | — | Columna nullable + único, relleno aleatorio y `SET NOT NULL` |
+| Modelo por defecto | `ganesha/main.py` / frontend | `qwen2.5:3b` | Modelo usado si el cliente no envía otro |
+| Modelos del selector | `ganesha/web/index.html` | `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b` | Deben existir en Ollama para funcionar |
+| `WEB_DIR` | `ganesha/main.py`, `admisha/admin.py`, `viewesha/viewesha.py` | `BASE_DIR / "web"` | Carpeta estática de cada app |
+| Intervalo WebSocket | `admisha/admin.py` | `3` s | Consulta de reportes nuevos o modificados |
+| Límite "Mi reporte" | `viewesha/viewesha.py` | `8` intentos / `600` s | Límite en memoria por IP |
+| Puerto ciudadano | `uvicorn ganesha.main:app` | `8000` | Chat y frontend `ganesha/web/` |
+| Puerto administrativo | `uvicorn admisha.admin:app` | `8001` | Login, geoportal y dashboard `admisha/web/` |
+| Puerto público | `uvicorn viewesha.viewesha:app` | `8002` | Portal público `viewesha/web/` |
 
 ---
 
@@ -926,12 +970,12 @@ curl -X POST http://127.0.0.1:8000/chat \
 
 1. **Dependencias sin versionar:** `requirements.txt` no fija versiones. Se recomienda anclar versiones (`fastapi==...`, `psycopg[binary]==...`) para reproducibilidad.
 2. **Credenciales parcialmente hardcodeadas:** solo la contraseña se lee de `.env`; host, puerto, base de datos y usuario están en el código. Migrar todo a variables de entorno facilitaría despliegues.
-3. **Sin autenticación ni autorización:** cualquier cliente con acceso a la URL puede enviar mensajes y registrar reportes. Es aceptable para uso local, no para exposición pública.
-4. **Sin CORS configurado:** el frontend se sirve desde el mismo origen que la API. Si se separa el frontend, será necesario añadir `CORSMiddleware`.
-5. **Sin rate limiting:** no hay límite de peticiones; un cliente podría saturar Ollama o PostgreSQL.
+3. **Autenticación de demostración:** el chat y `viewesha` son públicos por diseño. La gestión de `admisha` exige `X-Funcionario-Id` y valida que el funcionario exista, pero no hay token firmado: el header puede falsificarse. Es aceptable para uso local, no para exposición pública.
+4. **Sin CORS configurado:** cada frontend se sirve desde el mismo origen que su API. Si se separa el frontend, será necesario añadir `CORSMiddleware`.
+5. **Rate limiting limitado:** solo `viewesha` limita los intentos de "Mi reporte" (8 por IP cada 10 minutos, en memoria); el chat y los endpoints administrativos no tienen límite de peticiones.
 6. **Sin logs ni auditoría:** no se registran peticiones ni errores. Las tablas nuevas sí tienen marcas de tiempo (`creado_en`, `cambiado_en`), pero no existe logging de aplicación ni auditoría de accesos.
 7. **Sin migraciones ni ORM:** el esquema se creó manualmente y ahora está versionado en `db/schema.sql`; no hay herramienta de migraciones (Alembic/Flyway) ni ORM.
-8. **Pruebas automatizadas:** `tests/` usa `unittest` sin dependencias nuevas y simula Ollama/PostgreSQL para cubrir clasificación, urgencia, preguntas, emergencias, “Otros” y guardado. La validación manual de los 21 casos está en `INFORME_FINAL.md`; la prueba real con Ollama depende de que el servicio esté corriendo.
+8. **Pruebas automatizadas:** `tests/` usa `unittest` sin dependencias nuevas y simula Ollama/PostgreSQL para cubrir clasificación, urgencia, preguntas, emergencias, “Otros”, guardado, generación del código de seguimiento y privacidad de `viewesha`. La validación manual de los 21 casos está en `INFORME_FINAL.md`; la prueba real con Ollama depende de que el servicio esté corriendo.
 9. **Estado duplicado en el cliente:** `history` y `datos` viven solo en memoria; recargar la página pierde todo. Si se requiere continuidad, habría que persistir el estado o la sesión.
 10. **Marcador de protocolo:** `mensajes_persona_actual()` corta en cualquier mensaje del asistente que contenga `"Reporte registrado"`, no solo al inicio. Si se cambia el cierre, debe conservarse esa subcadena o actualizarse el frontend y el backend a la vez.
 11. **Latencia de dos llamadas:** cada turno puede hacer una extracción y una redacción. Si la redacción no cumple las validaciones, se usa la pregunta determinista y no se duplica la espera con una tercera llamada.
@@ -939,12 +983,13 @@ curl -X POST http://127.0.0.1:8000/chat \
 13. **Cédula no verificada externamente:** el algoritmo módulo 10 detecta errores de formato/verificador, pero **no confirma que la cédula exista ni que pertenezca a quien la escribe**. No se consulta el Registro Civil ni ninguna base externa.
 14. **Dependencia del catálogo:** cada petición carga las 65 filas de categorías/subcategorías. Si el catálogo está vacío, el chat responde `503`; si se agregan o renombran subcategorías, el comportamiento cambia sin caché intermedia.
 15. **Login demo con MD5:** el panel administrativo compara `md5(password)` y guarda la sesión en `localStorage`. Es aceptable para el prototipo, pero no para producción. Migrar a bcrypt/Argon2 y sesión HttpOnly.
-16. **WebSocket por consulta periódica:** el backend del geoportal consulta la base cada 3 segundos. Es simple y detecta inserts directos, pero no escala como LISTEN/NOTIFY ni como eventos push. Es una decisión deliberada del prototipo.
+16. **WebSocket por consulta periódica:** el backend del geoportal consulta la base cada 3 segundos y envía un snapshot cuando cambia la huella de `id/estado/funcionario/historial`. Detecta inserts y cambios de estado, pero no escala como LISTEN/NOTIFY ni como eventos push.
 17. **WebSocket sin autenticación:** `/ws/reportes` no valida sesión; cualquier cliente que conozca la URL puede escuchar los reportes. Es aceptable en local, no en exposición pública.
-18. **Sin gestión de reportes desde el admin:** el geoportal solo consulta y muestra. No hay endpoints para crear, editar, asignar funcionario o cambiar el estado de un reporte, ni una UI para `historial_estados`.
-19. **Dependencia del mapa Leaflet/OpenStreetMap:** el chat y el geoportal cargan Leaflet y los tiles desde CDN. Sin internet no se puede marcar visualmente el punto; el botón de GPS sigue funcionando, pero el usuario no verá el mapa. El buscador consulta Nominatim directamente desde el navegador (CORS abierto y máximo 1 petición/segundo); si falla, el usuario puede tocar el mapa o usar GPS.
+18. **Gestión administrativa acotada:** el geoportal ya permite asignar funcionario y cambiar de estado con transiciones válidas e historial, pero no crear, editar ni borrar reportes. El login MD5 + `localStorage` sigue siendo de demostración.
+19. **Dependencia de CDN:** chat, geoportal, dashboard y portal público cargan Leaflet/OpenStreetMap; dashboard y portal usan Chart.js; el geoportal usa markercluster y heat. Sin internet no se ven mapas ni gráficos. El buscador consulta Nominatim desde el navegador (CORS abierto y máximo 1 petición/segundo); si falla, se puede tocar el mapa o usar GPS.
 20. **Geocodificación inversa opcional:** si el usuario marca el mapa pero no escribe una dirección, el backend intenta obtener una etiqueta textual con Nominatim. Si falla, usa `Ubicación GPS (lat, lon)`. El punto del mapa sigue siendo el que eligió el usuario.
 21. **`urgencia_base` es una decisión de negocio:** los 15/24/16 valores asignados son una propuesta inicial. Deben revisarse con el municipio y ajustarse en `subcategorias.urgencia_base` sin tocar el código.
+22. **Consulta pública por código + 4 dígitos:** el código es aleatorio y único, pero los últimos 4 dígitos de la cédula son un segundo factor débil. El límite por IP es en memoria y se reinicia al reiniciar el proceso o al usar varios workers.
 
 ---
 
@@ -954,11 +999,12 @@ curl -X POST http://127.0.0.1:8000/chat \
 
 | Componente | Archivos | URL |
 |------------|----------|-----|
-| Login administrativo | `admisha/index.html`, `admisha/style.css`, `admisha/script.js` | `http://localhost:8001/` |
-| Geoportal | `admisha/geoportal/index.html`, `style.css`, `script.js` | `http://localhost:8001/geoportal/` |
-| Backend administrativo | `admin.py` | `http://localhost:8001` |
+| Login administrativo | `admisha/web/index.html`, `style.css`, `script.js` | `http://localhost:8001/` |
+| Geoportal | `admisha/web/geoportal/` | `http://localhost:8001/geoportal/` |
+| Dashboard | `admisha/web/dashboard/` | `http://localhost:8001/dashboard/` |
+| Backend administrativo | `admisha/admin.py` | `http://localhost:8001` |
 
-El frontend ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `main.py`; el panel administrativo se ejecuta en el puerto 8001 con `admin.py`.
+El chat ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `ganesha/main.py`; el panel administrativo en el 8001 con `admisha/admin.py`; el portal público en el 8002 con `viewesha/viewesha.py`.
 
 ### B. Login de demostración
 
@@ -966,38 +1012,95 @@ El frontend ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `main.py`; e
 - Consulta `funcionarios` y compara `password_hash = md5(password)`.
 - Devuelve `{ ok: true, funcionario: { id, nombre, correo } }`.
 - El navegador guarda el funcionario en `localStorage` (`ganesha_admin`) y redirige a `/geoportal/`.
-- La protección de `/geoportal/` es del lado del cliente. Es una autenticación de demostración; no usar MD5 ni este esquema de sesión en producción.
+- La protección de `/geoportal/` y `/dashboard/` es del lado del cliente. Es una autenticación de demostración; no usar MD5 ni este esquema de sesión en producción.
+- Los endpoints de `/api/admin/*` exigen el header `X-Funcionario-Id` y verifican que el funcionario exista. No hay token firmado: el header es falsificable.
 - Credenciales de prueba: `maria.guaman@prueba.test` / `prueba123`.
 
 ### C. WebSocket de reportes en vivo
 
 - `WS /ws/reportes` envía un mensaje inicial con todos los reportes.
-- Después consulta la tabla `reportes` cada 3 segundos y envía los que tengan un `id` mayor al último visto.
-- Funciona también con inserciones directas en PostgreSQL, sin triggers ni colas.
+- Después consulta la base cada 3 segundos y compara una huella de `id`, `estado`, `funcionario_id` y último `historial_estados`.
+- Cuando hay cambios envía `{ tipo: "actualizacion", reportes: [...] }` con el snapshot completo; así se reflejan reportes nuevos, asignaciones y cambios de estado.
+- Funciona también con inserciones o cambios directos en PostgreSQL, sin triggers ni colas.
 - El cliente reconecta automáticamente si se cae la conexión.
-- El mapa y el panel derecho se actualizan sin recargar la página.
 - No hay autenticación en el WebSocket; es un prototipo local.
 
-### D. Geoportal
+### D. Geoportal y gestión
 
 - Mapa Leaflet/OpenStreetMap por CDN, centrado en Riobamba.
 - Marcadores coloreados por urgencia: alta (rojo), media (ámbar) y baja (verde).
 - Filtros por categoría, subcategoría, urgencia, estado y rango de fechas.
-- Panel “Reportes en vivo” con ciudadano, categoría/subcategoría, urgencia, estado y fecha.
+- Panel “Reportes en vivo” con ciudadano, categoría/subcategoría, urgencia, estado, código público y fecha.
 - Contadores de reportes visibles y nuevos en la sesión.
-- Acceso directo a `/geoportal/` redirige al login si no hay sesión en `localStorage`.
-- Layout de tres columnas: filtros, mapa y reportes; tema claro.
+- Al abrir un reporte se muestra un panel de detalle con ciudadano, cédula, contactos, ubicación, coordenadas, urgencia, descripción, código público e historial.
+- Permite asignar un funcionario existente y cambiar el estado solo con el flujo `pendiente → en atencion → cerrada`; cada cambio inserta una fila en `historial_estados`.
+- Navegación compartida entre login, geoportal y dashboard.
 - El mapa y los tiles requieren conexión a Internet para Leaflet/OpenStreetMap.
 
-### E. Endpoints del admin
+### E. Dashboard
+
+- Ruta `/dashboard/`; usa Chart.js, Leaflet y Leaflet.heat por CDN.
+- KPIs: total, pendientes, en atención, cerradas, alta urgencia abiertas, tiempo promedio de resolución y porcentaje de resolución.
+- Gráficos: reportes por categoría (barras horizontales), por estado (dona), por urgencia (barras), evolución diaria (línea) y carga por funcionario (barras apiladas abiertos/cerrados).
+- Mapa de calor con puntos coloreados por urgencia.
+- Filtros compartidos con el geoportal y estados vacíos “Sin datos para este filtro”.
+
+### F. Endpoints del admin
+
+Todos los endpoints `/api/admin/*` requieren `X-Funcionario-Id` de un funcionario existente.
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
 | POST | `/api/login` | Valida funcionario y devuelve sus datos |
-| WebSocket | `/ws/reportes` | Datos iniciales y reportes nuevos |
-| GET | `/` y `/geoportal/` | Archivos estáticos de `admisha/` |
+| GET | `/api/admin/catalogo` | Categorías, subcategorías y funcionarios para filtros y asignación |
+| GET | `/api/admin/reportes` | Lista paginada con filtros de categoría, subcategoría, urgencia, estado y fechas |
+| GET | `/api/admin/reportes/{id}` | Detalle completo con ciudadano e historial |
+| POST | `/api/admin/reportes/{id}/asignar` | Asigna un funcionario existente |
+| POST | `/api/admin/reportes/{id}/estado` | Cambia estado con transiciones válidas e inserta historial |
+| GET | `/api/admin/dashboard` | KPIs, gráficos, carga por funcionario y puntos del mapa |
+| WebSocket | `/ws/reportes` | Snapshot inicial y actualizaciones de reportes/estados |
+| GET | `/`, `/geoportal/`, `/dashboard/` | Archivos estáticos de `admisha/web/` |
 
-El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `categorias` y `funcionarios`, y comparte la misma base `ganesha` del frontend ciudadano.
+El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `categorias` y `funcionarios`, y comparte la misma base `ganesha` del chat y del portal público.
+
+---
+
+## 13. Portal público de transparencia (`viewesha`)
+
+### A. Estructura y puertos
+
+| Componente | Archivos | URL |
+|------------|----------|-----|
+| Portal público | `viewesha/web/index.html`, `style.css`, `script.js` | `http://localhost:8002/` |
+| Consulta "Mi reporte" | `viewesha/web/consulta/` | `http://localhost:8002/consulta/` |
+| Backend de solo lectura | `viewesha/viewesha.py` | `http://localhost:8002` |
+
+### B. Reglas de privacidad
+
+- Ningún endpoint escribe en PostgreSQL: solo ejecuta `SELECT`.
+- El panel público nunca devuelve cédula, nombre, teléfono, correo, `ciudadano_id`, `funcionario_id`, nombre del funcionario, `id` numérico ni la descripción completa.
+- Las consultas SQL seleccionan solo columnas permitidas; no se filtra información sensible después en Python.
+- Las coordenadas del mapa público se redondean a 3 decimales.
+- La consulta "Mi reporte" exige `codigo_seguimiento` + últimos 4 dígitos de la cédula y usa `POST` (el código no va en la URL).
+- Si los datos no coinciden, responde siempre `404` con `No se encontró un reporte con esos datos`, sin indicar qué campo falló.
+- Límite simple en memoria: 8 intentos por IP cada 10 minutos. Se reinicia al reiniciar el proceso o al usar varios workers.
+
+### C. Contenido del portal
+
+- Tarjetas: total de reportes, solventados (`cerrada`), en atención, pendientes y porcentaje de resolución.
+- Mapa Leaflet con `Leaflet.markercluster`, coloreado por estado, filtros por categoría, estado y fechas; el popup muestra categoría, subcategoría, estado, urgencia y fecha.
+- Gráficos Chart.js: por categoría, por estado, recibidos vs. solventados en el tiempo y tiempo promedio de resolución por categoría.
+- Lista de reportes solventados recientes, sin datos sensibles.
+- Diseño responsive, textos con `textContent` y estilos accesibles.
+
+### D. Endpoints de viewesha
+
+| Método | Ruta | Descripción |
+|--------|------|-------------|
+| GET | `/api/publico/panel` | KPIs, mapa, gráficos y solventados recientes; acepta `categoria`, `estado`, `desde`, `hasta` |
+| GET | `/api/publico/catalogo` | Nombres de categorías para el filtro |
+| POST | `/api/publico/consulta` | Consulta por `codigo` + `cedula_ultimos4`; devuelve estado, categoría, subcategoría, urgencia, ubicación, fecha, descripción e historial sin funcionario |
+| GET | `/`, `/consulta/` | Archivos estáticos de `viewesha/web/` |
 
 ---
 
