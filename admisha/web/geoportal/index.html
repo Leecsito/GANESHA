@@ -7,34 +7,10 @@
   <link rel="icon" type="image/svg+xml" href="/ganesha.svg">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="../header/header.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="lava" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
-    <div class="brand">
-      <img class="brand-logo" src="/ganesha.svg" alt="" aria-hidden="true">
-      <div class="brand-text">
-        <strong>GANESHA</strong>
-        <span>Geoportal de reportes</span>
-      </div>
-    </div>
-
-    <nav class="topnav" aria-label="Navegación principal">
-      <a class="nav-item active" href="/geoportal/">Geoportal</a>
-      <a class="nav-item" href="/dashboard/">Dashboard</a>
-      <a class="nav-item" href="/gestion/">Gestión</a>
-      <a class="nav-item" href="/ciudadanos/">Ciudadanos</a>
-    </nav>
-
-    <div class="userbox">
-      <div class="avatar" id="avatar">A</div>
-      <div class="user-info">
-        <strong id="user-name">Funcionario</strong>
-        <span>Administrador</span>
-      </div>
-      <button id="logout" class="logout" type="button">Salir</button>
-    </div>
-  </header>
+  <header id="app-header" data-active="geoportal"></header>
 
   <main class="layout">
     <aside id="panel-filtros" class="panel filters" aria-labelledby="filtros-titulo">
@@ -172,6 +148,7 @@
   </aside>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="../header/header.js"></script>
   <script src="script.js"></script>
 </body>
 </html>

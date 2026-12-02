@@ -1,35 +1,12 @@
 // Ciudadanos: listado de solo lectura de las personas registradas desde el chat.
-const STORAGE_KEY = "ganesha_admin";
+const sesion = window.GaneshaSesion;
 
-let admin = null;
-try {
-  admin = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-} catch {
-  localStorage.removeItem(STORAGE_KEY);
+if (sesion && sesion.funcionario) {
+  iniciar(sesion);
 }
 
-if (!admin || !admin.id) {
-  location.replace("/");
-} else {
-  iniciar(admin);
-}
-
-function iniciar(admin) {
-  const nombre = admin.nombre || "Funcionario";
-  document.getElementById("user-name").textContent = nombre;
-  document.getElementById("avatar").textContent =
-    nombre
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((parte) => parte[0])
-      .join("")
-      .toUpperCase() || "A";
-
-  document.getElementById("logout").addEventListener("click", () => {
-    localStorage.removeItem(STORAGE_KEY);
-    location.href = "/";
-  });
+function iniciar(sesion) {
+  const admin = sesion.funcionario;
 
   const buscarInput = document.getElementById("buscar-ciudadano");
   const recargarBtn = document.getElementById("recargar");
@@ -42,7 +19,7 @@ function iniciar(admin) {
   let cargando = false;
 
   function adminHeaders() {
-    return { "X-Funcionario-Id": String(admin.id) };
+    return sesion.headers();
   }
 
   function normalizar(texto) {

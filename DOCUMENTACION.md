@@ -62,10 +62,13 @@ GANESHA/
 │   ├── __init__.py
 │   ├── admin.py
 │   ├── ganesha.svg          # Isotipo oficial
-│   └── web/                 # login, geoportal/, dashboard/, gestion/, ciudadanos/
+│   └── web/                 # login, header/, geoportal/, dashboard/, gestion/, ciudadanos/
 │       ├── index.html
 │       ├── style.css
 │       ├── script.js
+│       ├── header/
+│       │   ├── header.js
+│       │   └── header.css
 │       ├── geoportal/
 │       ├── dashboard/
 │       ├── gestion/
@@ -1061,7 +1064,11 @@ curl -X POST http://127.0.0.1:8000/chat \
 | Dashboard | `admisha/web/dashboard/` | `http://localhost:8001/dashboard/` |
 | Gestión de reportes | `admisha/web/gestion/` | `http://localhost:8001/gestion/` |
 | Ciudadanos | `admisha/web/ciudadanos/` | `http://localhost:8001/ciudadanos/` |
+| Header compartido | `admisha/web/header/header.js`, `header.css` | Insertado en geoportal, dashboard, gestión y ciudadanos |
 | Backend administrativo | `admisha/admin.py` | `http://localhost:8001` |
+
+> [!NOTE]
+> **Header compartido:** `admisha/web/header/header.js` inserta el encabezado en `<header id="app-header" data-active="...">` de geoportal, dashboard, gestión y ciudadanos. Las rutas viven en un único array `RUTAS`; el ítem activo recibe `aria-current="page"`. El mismo script lee `localStorage('ganesha_admin')`, redirige a `/` si no hay funcionario y expone `window.GaneshaSesion` con `funcionario`, `headers(extra)` (añade `X-Funcionario-Id`) y `logout()`. `header.css` concentra los estilos, los blobs, la rotación del isotipo y `prefers-reduced-motion`. El login (`admisha/web/index.html`) no usa este header.
 
 El chat ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `ganesha/main.py`; el panel administrativo en el 8001 con `admisha/admin.py`; el portal público en el 8002 con `viewesha/viewesha.py`.
 
@@ -1099,7 +1106,7 @@ El chat ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `ganesha/main.py
 - Al abrir un reporte se muestra un panel de detalle con ciudadano, cédula, contactos, ubicación, coordenadas, urgencia, descripción, código público e historial.
 - El detalle muestra el responsable del reporte. Si está sin asignar, el funcionario autenticado puede pulsar “Tomar reporte” para autoasignárselo; no existe un selector para asignarlo a terceros. Si ya pertenece a otro funcionario, el detalle es de solo lectura.
 - El estado se cambia solo con el flujo `pendiente → en atencion → cerrada` y solo si el reporte pertenece al funcionario autenticado; cada cambio inserta una fila en `historial_estados`.
-- Navegación compartida entre geoportal, dashboard, gestión y ciudadanos.
+- La navegación y el encabezado son compartidos entre geoportal, dashboard, gestión y ciudadanos mediante `admisha/web/header/`.
 - En móvil (≤720 px) solo se muestra el mapa, que ocupa el alto disponible. Los botones “Filtros” (izquierda) y “Reportes” (derecha) abren los paneles laterales como cajones deslizantes; se cierran con la ×, con Escape o tocando el fondo. El foco queda atrapado dentro del cajón abierto y vuelve al botón correspondiente al cerrar.
 - El mapa y los tiles requieren conexión a Internet para Leaflet/OpenStreetMap.
 
@@ -1142,7 +1149,7 @@ El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `catego
 
 ### G. Gestión de reportes
 
-- Ruta `/gestion/`; archivos `admisha/web/gestion/index.html`, `style.css` y `script.js`. Reutiliza `../geoportal/style.css` para el encabezado, los chips, los badges y los botones, igual que el dashboard.
+- Ruta `/gestion/`; archivos `admisha/web/gestion/index.html`, `style.css` y `script.js`. Reutiliza `../geoportal/style.css` para chips, badges y botones, y `../header/header.css` para el encabezado compartido.
 - Es una vista nueva de cola operativa: tomar el reporte, contactar al ciudadano, resolverlo y cerrarlo. No modifica el geoportal ni el dashboard; solo agrega el enlace “Gestión” a la navegación compartida.
 - Requiere la sesión de `localStorage` (`ganesha_admin`); si no existe, redirige al login. Todas las peticiones usan el header `X-Funcionario-Id`.
 - KPIs globales, calculados sobre el snapshot completo y no sobre los filtros:
@@ -1166,7 +1173,7 @@ El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `catego
 
 ### H. Ciudadanos
 
-- Ruta `/ciudadanos/`; archivos `admisha/web/ciudadanos/index.html`, `style.css` y `script.js`. Reutiliza `../geoportal/style.css` y comparte el encabezado y la navegación de gestión.
+- Ruta `/ciudadanos/`; archivos `admisha/web/ciudadanos/index.html`, `style.css` y `script.js`. Reutiliza `../geoportal/style.css` para la tabla y los paneles, y `../header/header.css` para el encabezado compartido.
 - Es una vista **de solo lectura**: no crea, edita ni borra ciudadanos. Requiere la sesión de `localStorage` (`ganesha_admin`); si no existe, redirige a `/`. Todas las peticiones usan el header `X-Funcionario-Id`.
 - `GET /api/admin/ciudadanos` devuelve `{ total, ciudadanos }`. Cada fila incluye `id`, `nombre`, `cedula`, `telefono`, `correo`, `creado_en` (`YYYY-MM-DD HH24:MI`), `tiene_cuenta` (`password_hash IS NOT NULL`) y `total_reportes` (conteo de `reportes`). Nunca se devuelve `password_hash`; el orden es `creado_en DESC`.
 - Encabezado con la etiqueta “ADMINISTRACIÓN”, el título “Ciudadanos”, el subtítulo “Ciudadanos registrados desde el chat.” y una tarjeta con el total de registros.

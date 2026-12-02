@@ -1,7 +1,6 @@
 // Dashboard administrativo GANESHA: KPIs, filtros, mapa de calor, gráficos y exportación.
 "use strict";
 
-const STORAGE_KEY = "ganesha_admin";
 const RIOBAMBA_CENTER = [-1.6706, -78.6546];
 const RIOBAMBA_ZOOM = 13;
 const RIOBAMBA_BOUNDS = [[-1.715, -78.710], [-1.625, -78.600]];
@@ -33,7 +32,6 @@ const URGENCIA_META = {
 };
 
 const state = {
-  admin: null,
   catalogo: [],
   reportes: [],
   filtrados: [],
@@ -47,18 +45,10 @@ const state = {
   exportMap: null,
 };
 
-let admin = null;
-try {
-  admin = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-} catch {
-  localStorage.removeItem(STORAGE_KEY);
-}
+const sesion = window.GaneshaSesion;
 
-if (!admin || admin.id === undefined || admin.id === null) {
-  location.replace("/");
-} else {
-  state.admin = admin;
-  iniciar();
+if (sesion && sesion.funcionario) {
+  iniciar(sesion);
 }
 
 /* ------------------------------------------------------------------ */
@@ -116,10 +106,6 @@ function debounce(fn, ms = 180) {
     clearTimeout(timer);
     timer = setTimeout(() => fn(...args), ms);
   };
-}
-
-function adminHeaders(extra = {}) {
-  return { ...extra, "X-Funcionario-Id": String(state.admin.id) };
 }
 
 function fechaUTC(fecha) {
@@ -228,18 +214,7 @@ function estadoInfo(estado) {
 /* Arranque                                                            */
 /* ------------------------------------------------------------------ */
 
-function iniciar() {
-  const nombre = state.admin.nombre || "Funcionario";
-  el("user-name").textContent = nombre;
-  el("avatar").textContent = nombre
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((parte) => parte[0])
-    .join("")
-    .toUpperCase() || "A";
-
-  el("logout").addEventListener("click", cerrarSesion);
+function iniciar(sesion) {
   conectarEventos();
   iniciarMapa();
   iniciarGraficos();
@@ -255,16 +230,11 @@ function iniciar() {
   );
 }
 
-function cerrarSesion() {
-  localStorage.removeItem(STORAGE_KEY);
-  location.replace("/");
-}
-
 async function cargarCatalogo() {
   try {
-    const respuesta = await fetch("/api/admin/catalogo", { headers: adminHeaders() });
+    const respuesta = await fetch("/api/admin/catalogo", { headers: sesion.headers() });
     if (respuesta.status === 401) {
-      cerrarSesion();
+      sesion.logout();
       return;
     }
     if (!respuesta.ok) return;
@@ -280,9 +250,9 @@ async function cargarDashboard() {
   const errorEl = el("dash-error");
   errorEl.textContent = "";
   try {
-    const respuesta = await fetch("/api/admin/dashboard", { headers: adminHeaders() });
+    const respuesta = await fetch("/api/admin/dashboard", { headers: sesion.headers() });
     if (respuesta.status === 401) {
-      cerrarSesion();
+      sesion.logout();
       return;
     }
     const data = await respuesta.json().catch(() => ({}));

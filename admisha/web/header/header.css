@@ -1,0 +1,487 @@
+/* Header compartido de administración GANESHA */
+
+/* Reserva la altura antes de que header.js inserte el contenido. */
+#app-header:not(.topbar) {
+  display: block;
+  flex: 0 0 120px;
+  min-height: 120px;
+}
+
+/* Estructura y piezas base */
+.topbar {
+  position: relative;
+  overflow: hidden;
+  flex: 0 0 120px;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 0 24px;
+  background: linear-gradient(90deg, var(--navy, #1D356D) 0%, #52366F 58%, #86396E 100%);
+  border-bottom: 0;
+  box-shadow: 0 10px 28px rgba(29, 53, 109, 0.16);
+  z-index: 10;
+}
+
+.topbar::before,
+.topbar::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  filter: blur(42px);
+  mix-blend-mode: screen;
+  will-change: transform;
+}
+
+.topbar::before {
+  width: 360px;
+  height: 360px;
+  top: -210px;
+  left: 18%;
+  background: radial-gradient(circle, rgba(194, 62, 115, 0.5), transparent 68%);
+  animation: header-lava-a 19s ease-in-out infinite alternate;
+}
+
+.topbar::after {
+  width: 420px;
+  height: 420px;
+  right: -120px;
+  bottom: -260px;
+  background: radial-gradient(circle, rgba(134, 57, 110, 0.52), rgba(82, 54, 111, 0.25), transparent 70%);
+  animation: header-lava-b 25s ease-in-out infinite alternate;
+}
+
+.topbar > * {
+  position: relative;
+  z-index: 2;
+}
+
+@keyframes header-lava-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(110px, 50px, 0) scale(1.2); }
+}
+
+@keyframes header-lava-b {
+  from { transform: translate3d(0, 0, 0) scale(1.1); }
+  to { transform: translate3d(-120px, -40px, 0) scale(0.92); }
+}
+
+@keyframes logo-spin {
+  to { transform: rotate(360deg); }
+}
+
+.brand {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 280px;
+}
+
+.brand::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  left: -19px;
+  width: 128px;
+  height: 128px;
+  transform: translateY(-50%);
+  background:
+    url("/ganesha.svg") center / contain no-repeat,
+    radial-gradient(circle at 42% 48%, rgba(29, 53, 109, 0.66), rgba(82, 54, 111, 0.34) 55%, transparent 76%);
+  filter: blur(14px) saturate(1.45);
+  opacity: 0.74;
+  pointer-events: none;
+}
+
+.brand > * {
+  position: relative;
+  z-index: 1;
+}
+
+.brand-mark {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: var(--blue, #C23E73);
+  color: #fff;
+  font-size: 20px;
+  font-weight: 800;
+  box-shadow: 0 6px 16px rgba(20, 102, 232, 0.28);
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.brand-text strong {
+  font-size: 26px;
+  letter-spacing: -0.9px;
+  text-shadow: 0 2px 14px rgba(12, 20, 45, 0.8), 0 1px 2px rgba(12, 20, 45, 0.55);
+}
+
+.brand-text span {
+  color: var(--muted, #6E5A78);
+  font-size: 12px;
+  text-shadow: 0 1px 8px rgba(12, 20, 45, 0.55);
+}
+
+.topnav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #FFF0F8;
+}
+
+.nav-item {
+  padding: 8px 15px;
+  border-radius: 8px;
+  color: var(--muted, #6E5A78);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.nav-item.active {
+  background: #fff;
+  color: var(--navy, #1D356D);
+  box-shadow: 0 2px 8px rgba(22, 43, 77, 0.08);
+}
+
+.userbox {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #FFE4F6;
+  color: var(--blue-dark, #86396E);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.user-info {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.user-info strong {
+  font-size: 13px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-info span {
+  margin-top: 2px;
+  color: var(--muted, #6E5A78);
+  font-size: 11px;
+}
+
+.logout {
+  padding: 8px 12px;
+  border: 1px solid var(--line, #EAD6E7);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--muted, #6E5A78);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.logout:hover {
+  border-color: #D9B8CD;
+  color: var(--navy, #1D356D);
+}
+
+/* Ajustes por ancho (se mantiene el orden del CSS original) */
+@media (max-width: 1180px) {
+  .brand { min-width: 190px; }
+  .topnav { display: none; }
+}
+
+@media (max-width: 940px) {
+  .topbar { gap: 12px; padding: 0 14px; }
+}
+
+@media (max-width: 720px) {
+  .topbar { height: auto; min-height: 82px; flex-wrap: wrap; padding: 10px 14px; }
+  .brand { min-width: 0; }
+  .brand-logo { width: 64px; height: 64px; }
+  .brand::before { width: 88px; height: 88px; left: -10px; }
+  .brand-text strong { font-size: 21px; }
+  .brand-text span { display: none; }
+  .user-info { display: none; }
+  .avatar { width: 30px; height: 30px; font-size: 11px; }
+  .logout { padding: 7px 9px; }
+
+  #app-header:not(.topbar) {
+    flex-basis: auto;
+    min-height: 82px;
+  }
+}
+
+/* Tema final GANESHA */
+.topbar {
+  background: linear-gradient(90deg, var(--navy, #1D356D) 0%, #52366F 58%, #86396E 100%);
+  border-bottom: 0;
+  box-shadow: 0 10px 28px rgba(29, 53, 109, 0.16);
+}
+
+.brand-logo {
+  width: 90px;
+  height: 90px;
+  flex: 0 0 auto;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.32));
+  animation: logo-spin 26s linear infinite;
+  will-change: transform;
+}
+
+.brand-text strong { color: #FFFFFF; }
+.brand-text span { color: #E3CADF; }
+.topnav { background: rgba(255, 255, 255, 0.12); }
+.nav-item { color: rgba(255, 255, 255, 0.76); }
+.nav-item.active {
+  background: var(--sky, #FFE4F6);
+  color: var(--navy, #1D356D);
+}
+.user-info strong { color: #FFFFFF; }
+.user-info span { color: #E3CADF; }
+.avatar {
+  background: var(--sky, #FFE4F6);
+  color: var(--navy, #1D356D);
+}
+.logout {
+  border-color: rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+}
+.logout:hover {
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+}
+
+/* Lámpara de lava: blobs animados detrás del encabezado */
+.lava {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.lava span {
+  position: absolute;
+  display: block;
+  border-radius: 48% 52% 58% 42% / 55% 45% 55% 45%;
+  filter: blur(7px);
+  opacity: 0.58;
+  mix-blend-mode: screen;
+  will-change: transform;
+}
+
+.lava span:nth-child(1) {
+  width: 180px;
+  height: 170px;
+  left: 7%;
+  top: -65px;
+  background: radial-gradient(circle at 35% 30%, #FFE4F6 0 16%, #C23E73 58%, transparent 74%);
+  animation: lava-blob-1 17s ease-in-out infinite alternate;
+}
+
+.lava span:nth-child(2) {
+  width: 130px;
+  height: 145px;
+  left: 34%;
+  bottom: -80px;
+  background: radial-gradient(circle at 40% 35%, #FFE4F6 0 10%, #86396E 55%, transparent 72%);
+  animation: lava-blob-2 21s ease-in-out infinite alternate;
+  animation-delay: -6s;
+}
+
+.lava span:nth-child(3) {
+  width: 95px;
+  height: 105px;
+  right: 26%;
+  top: -35px;
+  background: radial-gradient(circle at 45% 40%, #FFE4F6 0 18%, #52366F 62%, transparent 78%);
+  opacity: 0.42;
+  animation: lava-blob-3 15s ease-in-out infinite alternate;
+  animation-delay: -3s;
+}
+
+.lava span:nth-child(4) {
+  width: 150px;
+  height: 155px;
+  right: 4%;
+  bottom: -70px;
+  background: radial-gradient(circle at 40% 30%, #FFE4F6 0 12%, #C23E73 56%, transparent 73%);
+  animation: lava-blob-4 19s ease-in-out infinite alternate;
+  animation-delay: -9s;
+}
+
+.lava span:nth-child(5) {
+  width: 72px;
+  height: 78px;
+  left: 58%;
+  top: 28%;
+  background: radial-gradient(circle at 40% 30%, #FFE4F6 0 20%, #86396E 60%, transparent 78%);
+  opacity: 0.38;
+  animation: lava-blob-5 23s ease-in-out infinite alternate;
+  animation-delay: -12s;
+}
+
+.topbar > .lava {
+  z-index: 0;
+}
+
+@keyframes lava-blob-1 {
+  0% { transform: translate3d(0, 0, 0) scale(0.92) rotate(0deg); }
+  60% { transform: translate3d(70px, 58px, 0) scale(1.12) rotate(14deg); }
+  100% { transform: translate3d(120px, 20px, 0) scale(0.98) rotate(26deg); }
+}
+
+@keyframes lava-blob-2 {
+  0% { transform: translate3d(0, 0, 0) scale(1.05) rotate(0deg); }
+  55% { transform: translate3d(-55px, -75px, 0) scale(0.9) rotate(-18deg); }
+  100% { transform: translate3d(35px, -120px, 0) scale(1.15) rotate(-30deg); }
+}
+
+@keyframes lava-blob-3 {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(45px, 90px, 0) scale(1.28); }
+}
+
+@keyframes lava-blob-4 {
+  0% { transform: translate3d(0, 0, 0) scale(1.08) rotate(0deg); }
+  50% { transform: translate3d(-70px, -50px, 0) scale(0.92) rotate(16deg); }
+  100% { transform: translate3d(-25px, -130px, 0) scale(1.16) rotate(30deg); }
+}
+
+@keyframes lava-blob-5 {
+  0% { transform: translate3d(0, 0, 0) scale(0.9); }
+  100% { transform: translate3d(-80px, 35px, 0) scale(1.3); }
+}
+
+/* Scrim oscuro para mantener legibles el logo y el nombre sobre los blobs */
+.lava::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(29, 53, 109, 0.84) 0%, rgba(29, 53, 109, 0.46) 32%, rgba(29, 53, 109, 0) 62%);
+}
+
+.lava span:nth-child(6) {
+  width: 58px;
+  height: 64px;
+  left: 19%;
+  top: 52%;
+  background: radial-gradient(circle at 40% 35%, #FFE4F6 0 22%, #C23E73 60%, transparent 78%);
+  opacity: 0.34;
+  animation: lava-blob-6 14s ease-in-out infinite alternate;
+  animation-delay: -4s;
+}
+
+.lava span:nth-child(7) {
+  width: 112px;
+  height: 92px;
+  left: 69%;
+  top: -18%;
+  background: radial-gradient(circle at 45% 35%, #FFE4F6 0 12%, #C23E73 56%, transparent 74%);
+  opacity: 0.46;
+  animation: lava-blob-7 17s ease-in-out infinite alternate;
+  animation-delay: -8s;
+}
+
+.lava span:nth-child(8) {
+  width: 86px;
+  height: 76px;
+  left: 46%;
+  bottom: -26%;
+  background: radial-gradient(circle at 40% 35%, #FFE4F6 0 18%, #86396E 58%, transparent 76%);
+  opacity: 0.3;
+  animation: lava-blob-8 20s ease-in-out infinite alternate;
+  animation-delay: -11s;
+}
+
+.lava span:nth-child(9) {
+  width: 64px;
+  height: 82px;
+  right: 7%;
+  top: 38%;
+  background: radial-gradient(circle at 40% 40%, #FFE4F6 0 14%, #86396E 56%, transparent 76%);
+  opacity: 0.4;
+  animation: lava-blob-9 16s ease-in-out infinite alternate;
+  animation-delay: -2s;
+}
+
+.lava span:nth-child(10) {
+  width: 72px;
+  height: 72px;
+  left: 31%;
+  top: -34%;
+  background: radial-gradient(circle at 40% 35%, #FFE4F6 0 16%, #52366F 58%, transparent 78%);
+  opacity: 0.52;
+  animation: lava-blob-10 22s ease-in-out infinite alternate;
+  animation-delay: -13s;
+}
+
+@keyframes lava-blob-6 {
+  0% { transform: translate3d(0, 0, 0) scale(0.92) rotate(0deg); }
+  100% { transform: translate3d(55px, -70px, 0) scale(1.28) rotate(22deg); }
+}
+
+@keyframes lava-blob-7 {
+  0% { transform: translate3d(0, 0, 0) scale(1.05) rotate(0deg); }
+  100% { transform: translate3d(-65px, 95px, 0) scale(0.85) rotate(-18deg); }
+}
+
+@keyframes lava-blob-8 {
+  0% { transform: translate3d(0, 0, 0) scale(0.9); }
+  100% { transform: translate3d(80px, -110px, 0) scale(1.3); }
+}
+
+@keyframes lava-blob-9 {
+  0% { transform: translate3d(0, 0, 0) scale(1.05) rotate(0deg); }
+  100% { transform: translate3d(-45px, -80px, 0) scale(0.9) rotate(26deg); }
+}
+
+@keyframes lava-blob-10 {
+  0% { transform: translate3d(0, 0, 0) scale(0.9); }
+  100% { transform: translate3d(60px, 85px, 0) scale(1.22); }
+}
+
+/* Movimiento reducido: se aplica al final para vencer a las animaciones base. */
+@media (prefers-reduced-motion: reduce) {
+  .topbar::before,
+  .topbar::after,
+  .brand-logo {
+    animation: none;
+  }
+
+  .topbar .lava span {
+    animation: none;
+  }
+}

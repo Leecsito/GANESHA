@@ -1,5 +1,4 @@
 // Gestión de reportes: KPIs, filtros, cola operativa, detalle y acciones.
-const STORAGE_KEY = "ganesha_admin";
 const ESTADO_LABEL = {
   pendiente: "Pendiente",
   "en atencion": "En atención",
@@ -8,35 +7,14 @@ const ESTADO_LABEL = {
 const URGENCIA_PESO = { alta: 0, media: 1, baja: 2 };
 const CENTRO_RIOBAMBA = [-1.6706, -78.6546];
 
-let admin = null;
-try {
-  admin = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-} catch {
-  localStorage.removeItem(STORAGE_KEY);
+const sesion = window.GaneshaSesion;
+
+if (sesion && sesion.funcionario) {
+  iniciar(sesion);
 }
 
-if (!admin || !admin.id) {
-  location.replace("/");
-} else {
-  iniciar(admin);
-}
-
-function iniciar(admin) {
-  const nombre = admin.nombre || "Funcionario";
-  document.getElementById("user-name").textContent = nombre;
-  document.getElementById("avatar").textContent =
-    nombre
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((parte) => parte[0])
-      .join("")
-      .toUpperCase() || "A";
-
-  document.getElementById("logout").addEventListener("click", () => {
-    localStorage.removeItem(STORAGE_KEY);
-    location.href = "/";
-  });
+function iniciar(sesion) {
+  const admin = sesion.funcionario;
 
   const kpiCriticas = document.getElementById("kpi-criticas");
   const kpiUltimaHora = document.getElementById("kpi-ultima-hora");
@@ -105,7 +83,7 @@ function iniciar(admin) {
   }
 
   function adminHeaders(extra = {}) {
-    return { ...extra, "X-Funcionario-Id": String(admin.id) };
+    return sesion.headers(extra);
   }
 
   function normalizar(texto) {

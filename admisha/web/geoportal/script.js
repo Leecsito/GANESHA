@@ -1,22 +1,14 @@
 // Geoportal administrativo: mapa, filtros, detalle y WebSocket de reportes.
-const STORAGE_KEY = "ganesha_admin";
 const estadoLabel = {
   pendiente: "Pendiente",
   "en atencion": "En atención",
   cerrada: "Cerrada",
 };
 
-let admin = null;
-try {
-  admin = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-} catch {
-  localStorage.removeItem(STORAGE_KEY);
-}
+const sesion = window.GaneshaSesion;
 
-if (!admin) {
-  location.replace("/");
-} else {
-  iniciar(admin);
+if (sesion && sesion.funcionario) {
+  iniciar(sesion);
 }
 
 function esc(valor) {
@@ -40,25 +32,9 @@ function colorUrgencia(urgencia) {
   return "#1D356D";
 }
 
-function adminHeaders(extra = {}) {
-  return { ...extra, "X-Funcionario-Id": String(admin.id) };
-}
-
-function iniciar(admin) {
-  const nombre = admin.nombre || "Funcionario";
-  document.getElementById("user-name").textContent = nombre;
-  document.getElementById("avatar").textContent = nombre
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((parte) => parte[0])
-    .join("")
-    .toUpperCase() || "A";
-
-  document.getElementById("logout").addEventListener("click", () => {
-    localStorage.removeItem(STORAGE_KEY);
-    location.href = "/";
-  });
+function iniciar(sesion) {
+  const admin = sesion.funcionario;
+  const adminHeaders = (extra = {}) => sesion.headers(extra);
 
   const catGroup = document.getElementById("filtro-categoria");
   const subGroup = document.getElementById("filtro-subcategoria");
