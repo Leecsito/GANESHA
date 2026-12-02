@@ -138,6 +138,21 @@ header::after {
   will-change: transform;
 }
 
+.header-title {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.08;
+}
+
+.header-title span {
+  margin-top: 3px;
+  color: #F4C9E2;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  text-shadow: 0 1px 8px rgba(12, 20, 45, 0.65);
+}
+
 h1 {
   margin: 0;
   color: #FFFFFF;
@@ -512,6 +527,7 @@ form {
   .brand-logo { width: 72px; height: 72px; }
   .header-brand::before { width: 98px; height: 98px; left: -12px; }
   h1 { font-size: 25px; }
+  .header-title span { font-size: 12px; }
   main { padding: 12px 14px 16px; }
   .info { padding: 0 14px; }
   .mapa-card { padding: 10px; }
