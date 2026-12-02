@@ -11,12 +11,6 @@
       subtitulo: "Geoportal de reportes",
     },
     {
-      clave: "dashboard",
-      etiqueta: "Dashboard",
-      href: "/dashboard/",
-      subtitulo: "Dashboard de gestión",
-    },
-    {
       clave: "gestion",
       etiqueta: "Gestión",
       href: "/gestion/",
@@ -27,6 +21,12 @@
       etiqueta: "Ciudadanos",
       href: "/ciudadanos/",
       subtitulo: "Ciudadanos registrados",
+    },
+    {
+      clave: "dashboard",
+      etiqueta: "Dashboard",
+      href: "/dashboard/",
+      subtitulo: "Dashboard de gestión",
     },
   ];
 

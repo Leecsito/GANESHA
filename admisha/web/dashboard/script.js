@@ -578,6 +578,35 @@ function actualizarKpis() {
 /* Mapa                                                                */
 /* ------------------------------------------------------------------ */
 
+function crearCapaCalor(puntos, mapa, opciones) {
+  if (!mapa || typeof L === "undefined" || typeof L.heatLayer !== "function") {
+    return null;
+  }
+
+  // leaflet-heat usa getImageData con frecuencia; se crea su contexto 2D con
+  // willReadFrequently para evitar el aviso de rendimiento de Canvas2D.
+  const getContextOriginal = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (tipo, contexto) {
+    if (
+      tipo === "2d" &&
+      this.classList &&
+      this.classList.contains("leaflet-heatmap-layer")
+    ) {
+      return getContextOriginal.call(this, tipo, {
+        ...(contexto || {}),
+        willReadFrequently: true,
+      });
+    }
+    return getContextOriginal.call(this, tipo, contexto);
+  };
+
+  try {
+    return L.heatLayer(puntos, opciones).addTo(mapa);
+  } finally {
+    HTMLCanvasElement.prototype.getContext = getContextOriginal;
+  }
+}
+
 function iniciarMapa() {
   if (typeof L === "undefined") {
     const aviso = el("dash-map-empty");
@@ -597,15 +626,15 @@ function iniciarMapa() {
     attribution: TILE_ATTRIBUTION,
   }).addTo(mapa);
 
-  if (typeof L.heatLayer === "function") {
-    state.heat = L.heatLayer([], {
-      radius: 26,
-      blur: 22,
-      maxZoom: 17,
-      minOpacity: 0.35,
-      gradient: HEAT_GRADIENT,
-    }).addTo(mapa);
-  } else {
+  state.heat = crearCapaCalor([], mapa, {
+    radius: 26,
+    blur: 22,
+    maxZoom: 17,
+    minOpacity: 0.35,
+    gradient: HEAT_GRADIENT,
+  });
+
+  if (!state.heat) {
     const aviso = el("dash-map-empty");
     aviso.hidden = false;
     aviso.textContent = "No se pudo cargar el mapa de calor.";
@@ -1639,22 +1668,21 @@ function prepararMapaExport() {
       mapa.fitBounds(RIOBAMBA_BOUNDS, { animate: false });
     }
 
-    if (typeof L.heatLayer === "function") {
-      L.heatLayer(
-        puntos.map((punto) => [
-          punto.lat,
-          punto.lon,
-          PESO_URGENCIA[punto.urgencia] ?? 0.35,
-        ]),
-        {
-          radius: 26,
-          blur: 22,
-          maxZoom: 17,
-          minOpacity: 0.35,
-          gradient: HEAT_GRADIENT,
-        }
-      ).addTo(mapa);
-    }
+    crearCapaCalor(
+      puntos.map((punto) => [
+        punto.lat,
+        punto.lon,
+        PESO_URGENCIA[punto.urgencia] ?? 0.35,
+      ]),
+      mapa,
+      {
+        radius: 26,
+        blur: 22,
+        maxZoom: 17,
+        minOpacity: 0.35,
+        gradient: HEAT_GRADIENT,
+      }
+    );
 
     let listo = false;
     const finalizar = () => {

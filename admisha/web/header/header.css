@@ -214,12 +214,38 @@
 
 /* Ajustes por ancho (se mantiene el orden del CSS original) */
 @media (max-width: 1180px) {
-  .brand { min-width: 190px; }
-  .topnav { display: none; }
+  .topbar {
+    flex: 0 0 auto;
+    height: auto;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    row-gap: 8px;
+  }
+
+  .brand { min-width: 0; }
+  .userbox { margin-left: auto; }
+
+  .topnav {
+    display: flex;
+    order: 3;
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .nav-item {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  #app-header:not(.topbar) {
+    flex: 0 0 auto;
+    min-height: 152px;
+  }
 }
 
 @media (max-width: 940px) {
-  .topbar { gap: 12px; padding: 0 14px; }
+  .topbar { gap: 12px; padding: 10px 14px; }
 }
 
 @media (max-width: 720px) {
@@ -235,7 +261,7 @@
 
   #app-header:not(.topbar) {
     flex-basis: auto;
-    min-height: 82px;
+    min-height: 152px;
   }
 }
 

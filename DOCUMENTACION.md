@@ -1068,7 +1068,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 | Backend administrativo | `admisha/admin.py` | `http://localhost:8001` |
 
 > [!NOTE]
-> **Header compartido:** `admisha/web/header/header.js` inserta el encabezado en `<header id="app-header" data-active="...">` de geoportal, dashboard, gestión y ciudadanos. Las rutas viven en un único array `RUTAS`; el ítem activo recibe `aria-current="page"`. El mismo script lee `localStorage('ganesha_admin')`, redirige a `/` si no hay funcionario y expone `window.GaneshaSesion` con `funcionario`, `headers(extra)` (añade `X-Funcionario-Id`) y `logout()`. `header.css` concentra los estilos, los blobs, la rotación del isotipo y `prefers-reduced-motion`. El login (`admisha/web/index.html`) no usa este header.
+> **Header compartido:** `admisha/web/header/header.js` inserta el encabezado en `<header id="app-header" data-active="...">` de geoportal, dashboard, gestión y ciudadanos. Las rutas viven en un único array `RUTAS`; el orden actual es Geoportal, Gestión, Ciudadanos y Dashboard, y el ítem activo recibe `aria-current="page"`. El mismo script lee `localStorage('ganesha_admin')`, redirige a `/` si no hay funcionario y expone `window.GaneshaSesion` con `funcionario`, `headers(extra)` (añade `X-Funcionario-Id`) y `logout()`. `header.css` concentra los estilos, los blobs, la rotación del isotipo y `prefers-reduced-motion`; en anchos ≤1180 px la navegación pasa a una segunda fila y permanece visible. El login (`admisha/web/index.html`) no usa este header.
 
 El chat ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `ganesha/main.py`; el panel administrativo en el 8001 con `admisha/admin.py`; el portal público en el 8002 con `viewesha/viewesha.py`.
 
@@ -1116,14 +1116,14 @@ El chat ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `ganesha/main.py
 - Diseño de analítica: cabecera de página con el botón “Exportar reporte”; seis KPIs a ancho completo; debajo, filtros en columna izquierda y mapa de calor a la derecha; al final, tres columnas con gráficos, resumen ejecutivo, zonas/ciudadanos y urgencia.
 - KPIs calculados sobre el filtro activo: Total analizado, Pendientes, Alta urgencia (urgencia `alta` y estado distinto de `cerrada`), En atención, Cerradas y Ciudadanos activos (ciudadanos distintos con reportes en el filtro).
 - Filtros: búsqueda por código, ciudadano, ubicación o subcategoría; fechas Desde/Hasta; rango de hora 00:00–24:00 con slider doble sobre `creado_en`; categoría por chips desde `GET /api/admin/catalogo`; urgencia (Todas, Alta, Media, Baja); estado (Todos, Pendiente, En atención, Cerrada); select de ciudadano emisor; contador “N reportes” y botón “Limpiar todo”. El filtrado se resuelve en el cliente sobre el array `reportes` de `GET /api/admin/dashboard`, de modo que KPIs, mapa, gráficos, rankings y tabla responden a la vez.
-- Mapa: solo `L.heatLayer`, sin marcadores ni círculos. Intensidad ponderada por urgencia (alta 1, media 0.6, baja 0.3). Título “Mapa de calor de incidencias”, subtítulo “N reportes georreferenciados” y botón “Centrar mapa” que encuadra Riobamba. Los tiles usan `crossOrigin: true` para que la captura de exportación no quede vacía.
+- Mapa: solo `L.heatLayer`, sin marcadores ni círculos. Intensidad ponderada por urgencia (alta 1, media 0.6, baja 0.3). Título “Mapa de calor de incidencias”, subtítulo “N reportes georreferenciados” y botón “Centrar mapa” que encuadra Riobamba. Los tiles usan `crossOrigin: true` para que la captura de exportación no quede vacía. La capa de calor crea su contexto 2D con `willReadFrequently` para evitar el aviso de Canvas2D al usar `getImageData`.
 - Gráficos: tendencia diaria (línea con días sin reportes en cero), distribución por hora 0–23 con etiqueta “Pico: HH:00 (N reportes)”, composición por categoría (dona con leyenda), embudo acumulado pendiente → en atención → cerrada y distribución por urgencia (barras).
 - Resumen ejecutivo: porcentaje de georreferenciados, tasa de cierre, promedio diario y tabla con los últimos 8 casos (fecha, categoría, ciudadano, estado).
 - Zonas con mayor concentración: top 5 agrupando `latitud`/`longitud` redondeadas a 3 decimales y mostrando la ubicación más frecuente del grupo. Ciudadanos con más reportes: top 5.
 - La hora se deriva de `creado_en` en el backend y se mantiene entre 00 y 23; no se usa `new Date()` para la hora del reporte, evitando el desfase de zona horaria. Las fechas de generación y el nombre del archivo usan `America/Guayaquil`.
 - Estados vacíos “Sin datos para este filtro” en gráficos, mapa, tabla y rankings.
 - Exportación: botón “Exportar reporte” con opciones PDF e Imagen. Genera dos páginas A4 horizontales con html2canvas y jsPDF: página 1 con encabezado Ganesha, fecha de generación, filtros aplicados, KPIs y mapa de calor; página 2 con todos los gráficos, resumen ejecutivo, zonas y ciudadanos. El PDF se llama `dashboard_ganesha_AAAA-MM-DD.pdf`; la opción Imagen descarga `dashboard_p1.png` y `dashboard_p2.png`. Durante la captura se ocultan filtros y botones, se espera la carga de tiles y se usan gráficos temporales sin animación.
-- Responsive: por debajo de 980 px las columnas de filtros/mapa y los gráficos se apilan; los KPIs pasan a tres, dos y una columna según el ancho. Todos los datos del usuario se pintan con `textContent`.
+- Responsive: por debajo de 980 px las columnas de filtros/mapa y los gráficos se apilan; los KPIs usan `auto-fit` con mínimo de 160 px: tres columnas en escritorio, dos en móvil y una solo en pantallas muy estrechas. Todos los datos del usuario se pintan con `textContent`.
 
 ### F. Endpoints del admin
 
@@ -1169,7 +1169,7 @@ El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `catego
   - Los reportes asignados a otro funcionario son de solo lectura, igual que en el geoportal.
 - Tras cada acción se actualizan el detalle y la cola con la respuesta del backend; el WebSocket termina de sincronizar el resto. Todos los datos del usuario se pintan con `textContent` y nodos del DOM, no con `innerHTML`.
 - Los errores de carga del detalle o de las acciones se muestran dentro del panel, sin recargar la página. Si el reporte seleccionado desaparece del snapshot, el panel vuelve a “Sin selección”.
-- Reparto de anchos: filtros 320 px, cola flexible y detalle operativo `clamp(400px, 37vw, 660px)` para darle más anchura; por debajo de 1180 px se ajusta a 300 px y `clamp(360px, 33vw, 430px)`. Por debajo de 980 px las columnas se apilan y los KPIs pasan a dos columnas; por debajo de 620 px, a una columna.
+- Reparto de anchos: filtros 320 px, cola flexible y detalle operativo `clamp(400px, 37vw, 660px)` para darle más anchura; por debajo de 1180 px se ajusta a 300 px y `clamp(360px, 33vw, 430px)`. Por debajo de 980 px las columnas se apilan y los KPIs usan `auto-fit` con mínimo de 160 px (dos columnas en móvil y una en pantallas muy estrechas).
 
 ### H. Ciudadanos
 

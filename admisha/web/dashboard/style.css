@@ -1575,7 +1575,7 @@ body.exporting .map-center {
   .export-wrap { width: 100%; }
   .export-btn { justify-content: center; width: 100%; }
   .export-menu { left: 0; right: auto; width: 100%; }
-  .kpi-grid { grid-template-columns: 1fr; }
+  .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
   .kpi-value { font-size: 27px; }
   .dash-map-card { min-height: 470px; padding: 14px; }
   .dash-map-head { flex-direction: column; }
