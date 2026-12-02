@@ -35,7 +35,7 @@ a { color: inherit; }
   align-items: center;
   justify-content: space-between;
   gap: 18px;
-  min-height: 108px;
+  min-height: 120px;
   padding: 10px 30px;
   background: linear-gradient(90deg, var(--public-navy) 0%, #52366F 58%, #86396E 100%);
   border-bottom: 0;
@@ -92,9 +92,33 @@ a { color: inherit; }
 }
 
 .public-brand {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 16px;
+}
+
+.public-brand::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  left: -19px;
+  width: 128px;
+  height: 128px;
+  transform: translateY(-50%);
+  background:
+    url("/ganesha.svg") center / contain no-repeat,
+    radial-gradient(circle at 42% 48%, rgba(29, 53, 109, 0.66), rgba(82, 54, 111, 0.34) 55%, transparent 76%);
+  filter: blur(14px) saturate(1.45);
+  opacity: 0.74;
+  pointer-events: none;
+}
+
+.public-brand > * {
+  position: relative;
+  z-index: 1;
 }
 
 .public-mark {
@@ -116,8 +140,16 @@ a { color: inherit; }
   line-height: 1.18;
 }
 
-.public-brand strong { font-size: 26px; letter-spacing: -0.9px; }
-.public-brand span { color: var(--public-muted); font-size: 12px; }
+.public-brand strong {
+  font-size: 26px;
+  letter-spacing: -0.9px;
+  text-shadow: 0 2px 14px rgba(12, 20, 45, 0.8), 0 1px 2px rgba(12, 20, 45, 0.55);
+}
+.public-brand span {
+  color: var(--public-muted);
+  font-size: 12px;
+  text-shadow: 0 1px 8px rgba(12, 20, 45, 0.55);
+}
 
 .public-nav {
   display: flex;
@@ -496,6 +528,7 @@ a { color: inherit; }
 @media (max-width: 680px) {
   .public-header { flex-wrap: wrap; min-height: 82px; padding: 10px 16px; }
   .public-logo { width: 64px; height: 64px; }
+  .public-brand::before { width: 88px; height: 88px; left: -10px; }
   .public-brand strong { font-size: 21px; }
   .public-brand span { display: none; }
   .public-nav { width: 100%; }
@@ -744,4 +777,15 @@ body {
   .lava span {
     animation: none;
   }
+}
+
+
+/* Scrim oscuro para mantener legibles el logo y el nombre sobre los blobs */
+.lava::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(29, 53, 109, 0.88) 0%, rgba(29, 53, 109, 0.38) 38%, rgba(29, 53, 109, 0) 68%);
 }

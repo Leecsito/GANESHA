@@ -93,15 +93,39 @@ header::after {
   gap: 14px;
   width: 100%;
   max-width: 1040px;
-  min-height: 112px;
+  min-height: 132px;
   margin: 0 auto;
   padding: 12px 24px;
 }
 
 .header-brand {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 16px;
+}
+
+.header-brand::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  left: -20px;
+  width: 136px;
+  height: 136px;
+  transform: translateY(-50%);
+  background:
+    url("/ganesha.svg") center / contain no-repeat,
+    radial-gradient(circle at 42% 48%, rgba(29, 53, 109, 0.66), rgba(82, 54, 111, 0.34) 55%, transparent 76%);
+  filter: blur(14px) saturate(1.45);
+  opacity: 0.74;
+  pointer-events: none;
+}
+
+.header-brand > * {
+  position: relative;
+  z-index: 1;
 }
 
 .brand-logo {
@@ -120,6 +144,7 @@ h1 {
   font-size: 31px;
   font-weight: 800;
   letter-spacing: -0.7px;
+  text-shadow: 0 2px 14px rgba(12, 20, 45, 0.8), 0 1px 2px rgba(12, 20, 45, 0.55);
 }
 
 .controls {
@@ -485,6 +510,7 @@ form {
 @media (max-width: 600px) {
   .header-inner { min-height: 88px; padding: 10px 14px; }
   .brand-logo { width: 72px; height: 72px; }
+  .header-brand::before { width: 98px; height: 98px; left: -12px; }
   h1 { font-size: 25px; }
   main { padding: 12px 14px 16px; }
   .info { padding: 0 14px; }
@@ -611,4 +637,15 @@ form {
   .lava span {
     animation: none;
   }
+}
+
+
+/* Scrim oscuro para mantener legibles el logo y el nombre sobre los blobs */
+.lava::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(29, 53, 109, 0.88) 0%, rgba(29, 53, 109, 0.38) 38%, rgba(29, 53, 109, 0) 68%);
 }

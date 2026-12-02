@@ -84,7 +84,10 @@ body {
   width: 112px;
   height: 112px;
   object-fit: contain;
-  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.32));
+  filter:
+    drop-shadow(0 0 18px rgba(255, 228, 246, 0.24))
+    drop-shadow(0 0 36px rgba(194, 62, 115, 0.36))
+    drop-shadow(0 10px 22px rgba(0, 0, 0, 0.32));
   animation: logo-spin 26s linear infinite;
   will-change: transform;
 }
@@ -351,4 +354,15 @@ button:disabled { opacity: .6; cursor: wait; }
   .lava span {
     animation: none;
   }
+}
+
+
+/* Scrim oscuro para mantener legibles el logo y el nombre sobre los blobs */
+.lava::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(29, 53, 109, 0.88) 0%, rgba(29, 53, 109, 0.38) 38%, rgba(29, 53, 109, 0) 68%);
 }

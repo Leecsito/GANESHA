@@ -40,7 +40,7 @@ button, select, input { font: inherit; }
 .topbar {
   position: relative;
   overflow: hidden;
-  flex: 0 0 108px;
+  flex: 0 0 120px;
   display: flex;
   align-items: center;
   gap: 24px;
@@ -100,10 +100,34 @@ button, select, input { font: inherit; }
 }
 
 .brand {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 14px;
   min-width: 280px;
+}
+
+.brand::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  left: -19px;
+  width: 128px;
+  height: 128px;
+  transform: translateY(-50%);
+  background:
+    url("/ganesha.svg") center / contain no-repeat,
+    radial-gradient(circle at 42% 48%, rgba(29, 53, 109, 0.66), rgba(82, 54, 111, 0.34) 55%, transparent 76%);
+  filter: blur(14px) saturate(1.45);
+  opacity: 0.74;
+  pointer-events: none;
+}
+
+.brand > * {
+  position: relative;
+  z-index: 1;
 }
 
 .brand-mark {
@@ -128,11 +152,13 @@ button, select, input { font: inherit; }
 .brand-text strong {
   font-size: 26px;
   letter-spacing: -0.9px;
+  text-shadow: 0 2px 14px rgba(12, 20, 45, 0.8), 0 1px 2px rgba(12, 20, 45, 0.55);
 }
 
 .brand-text span {
   color: var(--muted);
   font-size: 12px;
+  text-shadow: 0 1px 8px rgba(12, 20, 45, 0.55);
 }
 
 .topnav {
@@ -878,6 +904,7 @@ button, select, input { font: inherit; }
   .topbar { height: auto; min-height: 82px; flex-wrap: wrap; padding: 10px 14px; }
   .brand { min-width: 0; }
   .brand-logo { width: 64px; height: 64px; }
+  .brand::before { width: 88px; height: 88px; left: -10px; }
   .brand-text strong { font-size: 21px; }
   .brand-text span { display: none; }
   .user-info { display: none; }
@@ -1196,4 +1223,15 @@ body {
   .lava span {
     animation: none;
   }
+}
+
+
+/* Scrim oscuro para mantener legibles el logo y el nombre sobre los blobs */
+.lava::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(29, 53, 109, 0.88) 0%, rgba(29, 53, 109, 0.38) 38%, rgba(29, 53, 109, 0) 68%);
 }

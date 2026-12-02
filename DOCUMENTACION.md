@@ -39,7 +39,7 @@
 > No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. Cada frontend está separado en componentes con `index.html`, `style.css` y `script.js`; Leaflet, Leaflet.markercluster, Leaflet.heat y Chart.js se cargan por CDN. El acceso a PostgreSQL se realiza con SQL parametrizado directo y la conexión común se centraliza en `comun/db.py`.
 
 > [!NOTE]
-> **Identidad visual:** las tres apps comparten el isotipo `ganesha.svg` y la paleta `#1D356D`, `#52366F`, `#86396E`, `#C23E73` y `#FFE4F6`. El body usa fondos claros, mientras que los encabezados, botones principales y elementos de énfasis usan los tonos oscuros. Los encabezados tienen una animación de blobs tipo lámpara de lava y el isotipo rota lentamente; ambas animaciones se desactivan con `prefers-reduced-motion`. Cada backend sirve el isotipo en `GET /ganesha.svg` para el encabezado y el favicon.
+> **Identidad visual:** las tres apps comparten el isotipo `ganesha.svg` y la paleta `#1D356D`, `#52366F`, `#86396E`, `#C23E73` y `#FFE4F6`. El body usa fondos claros, mientras que los encabezados, botones principales y elementos de énfasis usan los tonos oscuros. Los encabezados tienen una animación de blobs tipo lámpara de lava y el isotipo rota lentamente; el logo se refuerza con una copia difuminada de sí mismo y un scrim lateral para mantener el contraste. Las animaciones se desactivan con `prefers-reduced-motion`. Cada backend sirve el isotipo en `GET /ganesha.svg` para el encabezado y el favicon.
 
 ---
 
