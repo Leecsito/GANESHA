@@ -84,6 +84,7 @@ GANESHA/
 │   ├── migracion_urgencia.sql
 │   ├── migracion_cedula.sql
 │   ├── migracion_codigo_seguimiento.sql
+│   ├── migracion_cuenta_ciudadano.sql
 │   └── seed_test.sql
 │
 ├── tests/                   # Pruebas unittest y validación de 21 casos
@@ -423,6 +424,19 @@ Los campos de `datos` son:
 >
 > Si el usuario no marcó un punto en el mapa ni usó el GPS, el backend **no guarda** el reporte y responde `200` pidiendo que marque la ubicación exacta. Esto evita reportes sin marcador o con una ubicación determinada por el programa.
 
+### D. Cuenta ciudadana opcional
+
+Después de registrar un reporte, el chat ofrece crear una cuenta con la cédula ya capturada y una contraseña de al menos 8 caracteres. La contraseña se guarda como hash `PBKDF2-SHA256` con sal aleatoria en `ciudadanos.password_hash`; nunca se almacena en texto plano.
+
+| Método | Ruta | Descripción |
+|--------|------|-------------|
+| `POST` | `/api/cuenta/crear` | Crea la cuenta de un ciudadano existente; recibe `{ cedula, password }` |
+| `POST` | `/api/cuenta/login` | Valida cédula y contraseña; devuelve un token de sesión |
+| `POST` | `/api/cuenta/logout` | Invalida el token recibido en `X-Cuenta-Token` |
+| `GET` | `/api/cuenta/reportes` | Devuelve los reportes del ciudadano autenticado |
+
+El token es aleatorio, se guarda en memoria del proceso y dura 8 horas con renovación por uso. El frontend lo conserva en `localStorage` (`ganesha_cuenta_v1`). **Limitación:** al reiniciar el backend se pierden las sesiones y no hay verificación externa de identidad; es una cuenta de prototipo.
+
 ---
 
 ## 6. Esquema de Datos
@@ -483,6 +497,7 @@ funcionarios (1) ──< historial_estados (N)
 | `nombre` | `VARCHAR(100)` | NOT NULL | Nombre completo del ciudadano |
 | `telefono` | `VARCHAR(20)` | NULL | Teléfono de contacto opcional |
 | `correo` | `VARCHAR(100)` | NULL | Correo electrónico opcional |
+| `password_hash` | `TEXT` | NULL | Hash PBKDF2-SHA256 de la cuenta ciudadana opcional; nunca texto plano |
 | `creado_en` | `TIMESTAMP` | NOT NULL, DEFAULT `NOW()` | Fecha de alta |
 
 #### `funcionarios`
@@ -548,6 +563,7 @@ CREATE TABLE ciudadanos (
     nombre    VARCHAR(100) NOT NULL,
     telefono  VARCHAR(20),
     correo    VARCHAR(100),
+    password_hash TEXT,
     creado_en TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
@@ -611,7 +627,8 @@ La distribución de `urgencia_base` quedó en **15 altas, 24 medias y 16 bajas**
 - `funcionarios.correo` es único. `reportes.funcionario_id` es opcional; en `historial_estados` el funcionario es obligatorio.
 - `reportes.urgencia` y `reportes.estado` tienen `CHECK`; `historial_estados.estado_nuevo` no lo tiene actualmente.
 - `reportes.codigo_seguimiento` es `NOT NULL`, `UNIQUE` y tiene `CHECK` de formato. Lo genera `guardar_reporte()` con `secrets`; si el índice único choca, reintenta hasta 5 veces. La migración de dos etapas está en `db/migracion_codigo_seguimiento.sql` (columna nullable + único, relleno aleatorio, `SET NOT NULL`).
-- `password_hash` debe almacenar un hash, nunca una contraseña en texto plano.
+- `password_hash` debe almacenar un hash, nunca una contraseña en texto plano. En `funcionarios` es obligatorio (login MD5 de demostración); en `ciudadanos` es opcional y usa `PBKDF2-SHA256` cuando el ciudadano crea su cuenta.
+- `ciudadanos.password_hash` se agrega con `db/migracion_cuenta_ciudadano.sql` en bases existentes. Las cuentas se crean después de registrar un reporte y no verifican identidad contra el Registro Civil.
 - Las claves foráneas no tienen índices explícitos; conviene añadirlos para consultas por ciudadano, reporte o funcionario.
 - El chat captura `cedula`, `nombre` completo, `telefono`/`correo` opcionales, contexto (afectados, desde cuándo, vulnerables, bloqueo, solicitud), `subcategoria`, `ubicacion`, `riesgo` y `descripcion`. La `urgencia` final la calcula solo el backend.
 - `ciudadanos.cedula` es única y obligatoria. La migración de dos etapas está en `db/migracion_cedula.sql`; la validación módulo 10 es local y **no consulta el Registro Civil**.
@@ -665,15 +682,17 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 4. **Éxito:** actualiza `datos`, reemplaza la burbuja temporal por la respuesta y muestra `modelo · N s`. Actualiza la barra de progreso y la vista previa. Si `requiere_ubicacion` es `true`, inserta la tarjeta de ubicación. Si `guardado` es `true`, muestra `✓ Reporte #N registrado`, retira la tarjeta, inserta una tarjeta visible con el `codigo_seguimiento`, guarda el resumen en el historial lateral y muestra el reporte completo en la vista previa.
 5. **Error:** elimina las burbujas temporales, revierte `history`, devuelve el texto al input y muestra una burbuja roja.
 6. **Nuevo reporte:** reinicia `history`, `datos`, mensajes, aviso y mapa sin borrar el historial de reportes.
-7. **Barra de progreso:** encima del input; calcula 11 campos ciudadanos (problema, ubicación, mapa, nombre, cédula, afectados, fecha de inicio, vulnerables, bloqueo, solicitud y riesgo) y muestra el porcentaje y los datos faltantes. Al guardar pasa a 100 %.
+7. **Barra de progreso:** solo una barra fina encima del input; calcula 11 campos ciudadanos y avanza al completarse. Al guardar pasa a 100 % y muestra “Tu reporte ha sido registrado.”.
 8. **Vista previa:** panel derecho con el reporte en borrador o generado: categoría, subcategoría, urgencia, descripción, ubicación, coordenadas, código y datos del ciudadano. En el historial resumido no se muestran datos personales.
-9. **Historial local:** columna izquierda con los reportes generados en este navegador. Guarda en `localStorage` (`ganesha_reportes_v1`) solo código, categoría, subcategoría, urgencia y fecha; no guarda cédula, nombre, contactos ni coordenadas. El detalle completo vive en memoria durante la sesión.
-10. **Tarjeta de ubicación:** se inserta debajo del mensaje cuando `requiere_ubicacion = true`; incluye buscador, mapa, GPS y confirmación.
-11. **Buscador:** consulta Nominatim con `q=<texto>, Riobamba, Ecuador`, `viewbox` de Riobamba y hasta 5 resultados.
-12. **Mapa:** el ciudadano toca el punto exacto; `datos.latitud` y `datos.longitud` se actualizan.
-13. **Botón 📍:** usa `navigator.geolocation`; si no hay dirección, el backend obtiene una etiqueta con geocodificación inversa.
-14. **Confirmar ubicación:** envía `evento="ubicacion_confirmada"` con el texto “Ya marqué el punto en el mapa.”; el backend lo trata como evento, no como relato.
-15. **Paneles móviles:** por debajo de 980 px el historial y la vista previa se abren como paneles laterales con botones `Reportes` y `Vista previa`.
+9. **Historial:** columna izquierda con los reportes del ciudadano. Sin sesión usa `localStorage` (`ganesha_reportes_v1`) solo con código, categoría, subcategoría, urgencia y fecha. Con sesión consulta `GET /api/cuenta/reportes` y muestra los reportes de la cuenta.
+10. **Crear cuenta:** después de guardar un reporte, si no hay sesión, aparece una invitación para crear una cuenta con la cédula ya registrada y una contraseña de al menos 8 caracteres.
+11. **Iniciar sesión:** el bloque inferior del historial permite entrar con cédula y contraseña; el token se guarda en `localStorage` y se valida contra `X-Cuenta-Token`.
+12. **Tarjeta de ubicación:** se inserta debajo del mensaje cuando `requiere_ubicacion = true`; incluye buscador, mapa, GPS y confirmación.
+13. **Buscador:** consulta Nominatim con `q=<texto>, Riobamba, Ecuador`, `viewbox` de Riobamba y hasta 5 resultados.
+14. **Mapa:** el ciudadano toca el punto exacto; `datos.latitud` y `datos.longitud` se actualizan.
+15. **Botón 📍:** usa `navigator.geolocation`; si no hay dirección, el backend obtiene una etiqueta con geocodificación inversa.
+16. **Confirmar ubicación:** envía `evento="ubicacion_confirmada"` con el texto “Ya marqué el punto en el mapa.”; el backend lo trata como evento, no como relato.
+17. **Paneles laterales:** los botones del encabezado del chat ocultan o muestran el historial y la vista previa. Por debajo de 980 px se abren como paneles deslizantes.
 
 ### C. Detalles de interfaz
 
@@ -687,9 +706,10 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | Botón 📍 | Solicita la ubicación GPS del navegador y coloca el marcador |
 | Botón `✓ Confirmar ubicación` | Envía el evento `ubicacion_confirmada` al chat |
 | Botón `Nuevo reporte` | Reinicia la conversación, el estado y el mapa; conserva el historial lateral |
-| Barra de progreso | Sobre el input; porcentaje y campos faltantes del reporte |
-| Historial lateral | Reportes generados en este navegador; guarda solo datos no personales |
+| Barra de progreso | Solo una barra fina sobre el input; al 100 % muestra “Tu reporte ha sido registrado.” |
+| Historial lateral | Reportes locales o de la cuenta; los resúmenes locales no guardan datos personales |
 | Vista previa | Panel derecho con el reporte en borrador o generado y botón para copiar el código |
+| Cuenta ciudadana | Invitación después de guardar, login por cédula/contraseña y cierre de sesión |
 | Código de seguimiento | Tarjeta posterior al cierre con el código, indicación de guardarlo y botón `Copiar` |
 | Avisos | Icono `✓` solo para éxito; `!` para errores o advertencias |
 | Burbujas | `textContent` en lugar de `innerHTML` para evitar inyección de HTML |
@@ -697,7 +717,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | Accesibilidad | `aria-live="polite"` en mensajes y avisos, `aria-label` en el selector y la barra de progreso |
 
 > [!NOTE]
-> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial de mensajes y los datos en curso. El historial lateral solo conserva un resumen no sensible de los reportes generados (código, categoría, subcategoría, urgencia y fecha). La persistencia real está en PostgreSQL: `ciudadanos` y `reportes`. El geoportal y el dashboard del puerto 8001 y el portal público del puerto 8002 consultan las mismas tablas.
+> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial de mensajes y los datos en curso. Sin sesión, el historial lateral solo conserva un resumen no sensible de los reportes generados (código, categoría, subcategoría, urgencia y fecha). Con sesión, los reportes se consultan desde PostgreSQL con el token de cuenta. La persistencia real está en PostgreSQL: `ciudadanos` y `reportes`. El geoportal y el dashboard del puerto 8001 y el portal público del puerto 8002 consultan las mismas tablas.
 
 ---
 
@@ -780,6 +800,7 @@ CREATE TABLE ciudadanos (
     nombre    VARCHAR(100) NOT NULL,
     telefono  VARCHAR(20),
     correo    VARCHAR(100),
+    password_hash TEXT,
     creado_en TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
@@ -822,7 +843,7 @@ CREATE TABLE historial_estados (
 > La base aplicada incluye las 10 categorías y 55 subcategorías de referencia de la sección 6.3. Si se recrea la base desde cero, hay que cargar ese seed; sin subcategorías no se pueden crear reportes.
 
 > [!TIP]
-> El DDL completo está versionado en `db/schema.sql`. Para bases existentes, `db/migracion_urgencia.sql` agrega `subcategorias.urgencia_base`, `db/migracion_cedula.sql` agrega la cédula en dos etapas y `db/migracion_codigo_seguimiento.sql` agrega `reportes.codigo_seguimiento` (nullable + único, relleno aleatorio y `SET NOT NULL`). Para pruebas del geoportal, `db/seed_test.sql` carga 3 funcionarios, 8 ciudadanos con cédulas sintéticas válidas y 15 reportes con coordenadas y códigos de seguimiento. Ese archivo es solo para desarrollo y asume una base recién creada.
+> El DDL completo está versionado en `db/schema.sql`. Para bases existentes, `db/migracion_urgencia.sql` agrega `subcategorias.urgencia_base`, `db/migracion_cedula.sql` agrega la cédula en dos etapas, `db/migracion_codigo_seguimiento.sql` agrega `reportes.codigo_seguimiento` y `db/migracion_cuenta_ciudadano.sql` agrega `ciudadanos.password_hash`. Para pruebas del geoportal, `db/seed_test.sql` carga 3 funcionarios, 8 ciudadanos con cédulas sintéticas válidas y 15 reportes con coordenadas y códigos de seguimiento. Ese archivo es solo para desarrollo y asume una base recién creada.
 
 > [!IMPORTANT]
 > Este es el esquema vigente. El backend del chat ya fue migrado: `guardar_reporte()` inserta en `ciudadanos` y `reportes`. El panel administrativo consulta las mismas tablas.
@@ -979,7 +1000,9 @@ curl -X POST http://127.0.0.1:8000/chat \
 | `ALFABETO_CODIGO` | `ganesha/main.py` | `ABCDEFGHJKMNPQRSTUVWXYZ23456789` | Alfabeto sin 0/O ni 1/I/L |
 | `LARGO_CODIGO` | `ganesha/main.py` | `10` | Caracteres del código público (formato `XXXXX-XXXXX`) |
 | Migración de cédula | `db/migracion_cedula.sql` | — | Columna nullable + único + CHECK; la segunda fase `SET NOT NULL` se aplica tras el backfill |
-| Migración de código | `db/migracion_codigo_seguimiento.sql` | — | Columna nullable + único, relleno aleatorio y `SET NOT NULL` |
+| Migración de código | `db/migracion_codigo_seguimiento.sql` | - | Columna nullable + único, relleno aleatorio y `SET NOT NULL` |
+| Migración de cuenta | `db/migracion_cuenta_ciudadano.sql` | - | Agrega `ciudadanos.password_hash` nullable |
+| Token de cuenta | `ganesha/main.py` | `8` h | Token en memoria, con renovación por uso |
 | Modelo por defecto | `ganesha/main.py` / frontend | `qwen2.5:3b` | Modelo usado si el cliente no envía otro |
 | Modelos del selector | `ganesha/web/index.html` | `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b` | Deben existir en Ollama para funcionar |
 | `WEB_DIR` | `ganesha/main.py`, `admisha/admin.py`, `viewesha/viewesha.py` | `BASE_DIR / "web"` | Carpeta estática de cada app |
@@ -1015,7 +1038,8 @@ curl -X POST http://127.0.0.1:8000/chat \
 20. **Geocodificación inversa opcional:** si el usuario marca el mapa pero no escribe una dirección, el backend intenta obtener una etiqueta textual con Nominatim. Si falla, usa `Ubicación GPS (lat, lon)`. El punto del mapa sigue siendo el que eligió el usuario.
 21. **`urgencia_base` es una decisión de negocio:** los 15/24/16 valores asignados son una propuesta inicial. Deben revisarse con el municipio y ajustarse en `subcategorias.urgencia_base` sin tocar el código.
 22. **Consulta pública por código + 4 dígitos:** el código es aleatorio y único, pero los últimos 4 dígitos de la cédula son un segundo factor débil. El límite por IP es en memoria y se reinicia al reiniciar el proceso o al usar varios workers.
-23. **Historial del chat en `localStorage`:** guarda solo un resumen no sensible de los reportes (código, categoría, subcategoría, urgencia y fecha). El detalle completo de la vista previa vive en memoria y se pierde al recargar; para recuperarlo se usa el portal público con el código y los últimos 4 dígitos de la cédula.
+23. **Historial del chat sin sesión:** guarda en `localStorage` solo un resumen no sensible de los reportes (código, categoría, subcategoría, urgencia y fecha). Con cuenta, el historial se consulta desde PostgreSQL y el detalle completo vive en la respuesta autenticada.
+24. **Cuenta ciudadana de prototipo:** las contraseñas usan PBKDF2-SHA256 y el token es aleatorio, pero se guarda en memoria y el frontend lo conserva en `localStorage`. Al reiniciar el backend se pierden las sesiones; no hay recuperación de contraseña, verificación de correo ni cookies HttpOnly. No usar tal cual en producción.
 
 ---
 

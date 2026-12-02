@@ -25,7 +25,6 @@
           <option value="llama3.2">llama3.2</option>
           <option value="qwen2.5:1.5b">qwen2.5:1.5b</option>
         </select>
-        <button id="clear" type="button">Nuevo reporte</button>
       </div>
     </div>
   </header>
@@ -33,10 +32,7 @@
   <div class="app-shell">
     <aside id="history-panel" class="chat-sidebar" aria-label="Reportes generados">
       <div class="sidebar-head">
-        <div>
-          <p class="sidebar-eyebrow">Historial</p>
-          <h2>Reportes</h2>
-        </div>
+        <h2>Reportes</h2>
         <button id="close-history" class="panel-close mobile-only" type="button" aria-label="Cerrar historial">×</button>
       </div>
 
@@ -51,36 +47,26 @@
         </div>
       </div>
 
-      <p class="sidebar-note">
-        El historial guarda solo el código, la categoría, la subcategoría, la urgencia y la fecha. No guarda tus datos personales.
-      </p>
+      <div id="cuenta-box" class="cuenta-box"></div>
     </aside>
 
     <main class="chat-column">
       <div class="chat-topbar">
-        <div>
-          <p class="chat-eyebrow">Asistente ciudadano</p>
-          <h2 id="chat-title">Nuevo reporte</h2>
-        </div>
+        <h2 id="chat-title">Nuevo reporte</h2>
         <div class="chat-topbar-actions">
-          <span id="chat-status" class="chat-status">En línea</span>
-          <button id="toggle-history" class="icon-btn mobile-only" type="button">Reportes</button>
-          <button id="toggle-preview" class="icon-btn mobile-only" type="button">Vista previa</button>
+          <button id="toggle-left" class="panel-toggle" type="button" aria-label="Mostrar u ocultar reportes" aria-pressed="true">☰</button>
+          <button id="toggle-right" class="panel-toggle" type="button" aria-label="Mostrar u ocultar vista previa" aria-pressed="true">▣</button>
         </div>
       </div>
 
       <div id="messages" class="messages" aria-live="polite"></div>
 
       <div class="composer">
-        <div class="progress-panel">
-          <div class="progress-head">
-            <span class="progress-label">Progreso del reporte</span>
-            <strong id="progress-value">0%</strong>
-          </div>
+        <div class="progress-minimal">
           <div id="progress-track" class="progress-track" role="progressbar" aria-label="Progreso del reporte" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <span id="progress-bar" class="progress-bar"></span>
           </div>
-          <p id="progress-missing" class="progress-missing">Cuéntame qué está pasando para comenzar.</p>
+          <p id="progress-status" class="progress-status" hidden>Tu reporte ha sido registrado.</p>
         </div>
 
         <form id="form">
@@ -93,10 +79,7 @@
 
     <aside id="preview-panel" class="preview-column" aria-label="Vista previa del reporte">
       <div class="preview-head">
-        <div>
-          <p class="chat-eyebrow">Vista previa</p>
-          <h2>Reporte generado</h2>
-        </div>
+        <h2>Vista previa</h2>
         <div class="preview-head-actions">
           <span id="preview-estado" class="preview-estado">Sin generar</span>
           <button id="close-preview" class="panel-close mobile-only" type="button" aria-label="Cerrar vista previa">×</button>
@@ -113,6 +96,30 @@
   </div>
 
   <div id="panel-overlay" class="panel-overlay" hidden></div>
+
+  <dialog id="cuenta-dialog" class="cuenta-dialog">
+    <form id="cuenta-form" novalidate>
+      <div class="cuenta-dialog-head">
+        <div>
+          <p class="cuenta-eyebrow" id="cuenta-eyebrow">Cuenta ciudadana</p>
+          <h2 id="cuenta-title">Crear cuenta</h2>
+        </div>
+        <button id="cuenta-cerrar" class="panel-close" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <p id="cuenta-desc" class="cuenta-desc">
+        Guarda tus reportes y consúltalos cuando quieras.
+      </p>
+      <label for="cuenta-cedula">Cédula</label>
+      <input id="cuenta-cedula" type="text" inputmode="numeric" maxlength="10" placeholder="0100000090" autocomplete="username">
+      <label for="cuenta-password">Contraseña</label>
+      <input id="cuenta-password" type="password" minlength="8" placeholder="Mínimo 8 caracteres" autocomplete="current-password">
+      <p id="cuenta-error" class="cuenta-error" role="alert"></p>
+      <div class="cuenta-actions">
+        <button id="cuenta-submit" type="submit">Crear cuenta</button>
+        <button id="cuenta-cancelar" type="button" class="cuenta-secondary">Cancelar</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="script.js"></script>

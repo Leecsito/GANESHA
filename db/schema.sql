@@ -25,6 +25,7 @@ CREATE TABLE ciudadanos (
     nombre    VARCHAR(100) NOT NULL,
     telefono  VARCHAR(20),
     correo    VARCHAR(100),
+    password_hash TEXT,
     creado_en TIMESTAMP NOT NULL DEFAULT NOW()
 );
 

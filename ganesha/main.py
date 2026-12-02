@@ -1,9 +1,12 @@
 """Chat web para registrar reportes ciudadanos en PostgreSQL."""
 
 import asyncio
+import hashlib
+import hmac
 import json
 import re
 import secrets
+import threading
 import time
 import unicodedata
 from datetime import date, timedelta
@@ -11,7 +14,7 @@ from pathlib import Path
 
 import httpx
 import psycopg
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -26,6 +29,12 @@ OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 # Alfabeto sin caracteres ambiguos (sin 0/O, 1/I/L) para el código público.
 ALFABETO_CODIGO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 LARGO_CODIGO = 10
+
+# Cuentas ciudadanas opcionales (token en memoria; no reemplaza una sesión de producción)
+HASH_ITERACIONES = 200_000
+CUENTA_TOKEN_TTL = 8 * 60 * 60
+CUENTA_TOKENS: dict[str, dict] = {}
+CUENTA_LOCK = threading.Lock()
 
 NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 NOMINATIM_HEADERS = {
@@ -389,6 +398,11 @@ class ChatRequest(BaseModel):
     messages: list[Message]
     datos: Datos = Field(default_factory=Datos)
     evento: str | None = None
+
+
+class CuentaRequest(BaseModel):
+    cedula: str
+    password: str
 
 
 def texto_limpio(valor) -> str | None:
@@ -3053,6 +3067,217 @@ def guardar_reporte(
     raise psycopg.Error(
         "No se pudo generar un código de seguimiento único"
     )
+
+
+def hash_password(password: str) -> str:
+    """Hash PBKDF2-SHA256 con sal aleatoria; nunca se guarda la contraseña."""
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        bytes.fromhex(salt),
+        HASH_ITERACIONES,
+    )
+    return f"pbkdf2_sha256${HASH_ITERACIONES}${salt}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str | None) -> bool:
+    if not stored:
+        return False
+    try:
+        algoritmo, iteraciones, salt, esperado = stored.split("$")
+        if algoritmo != "pbkdf2_sha256":
+            return False
+        digest = hashlib.pbkdf2_hmac(
+            "sha256",
+            password.encode("utf-8"),
+            bytes.fromhex(salt),
+            int(iteraciones),
+        )
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return hmac.compare_digest(digest.hex(), esperado)
+
+
+def _limpiar_tokens_cuenta() -> None:
+    ahora = time.monotonic()
+    for token in list(CUENTA_TOKENS):
+        if CUENTA_TOKENS[token]["expira"] <= ahora:
+            CUENTA_TOKENS.pop(token, None)
+
+
+def crear_token_cuenta(ciudadano: dict) -> str:
+    token = secrets.token_urlsafe(32)
+    with CUENTA_LOCK:
+        _limpiar_tokens_cuenta()
+        CUENTA_TOKENS[token] = {
+            **ciudadano,
+            "expira": time.monotonic() + CUENTA_TOKEN_TTL,
+        }
+    return token
+
+
+def cuenta_actual(token: str | None) -> dict | None:
+    if not token:
+        return None
+    with CUENTA_LOCK:
+        cuenta = CUENTA_TOKENS.get(token)
+        if not cuenta or cuenta["expira"] <= time.monotonic():
+            CUENTA_TOKENS.pop(token, None)
+            return None
+        cuenta["expira"] = time.monotonic() + CUENTA_TOKEN_TTL
+        return dict(cuenta)
+
+
+@app.post("/api/cuenta/crear")
+def crear_cuenta(body: CuentaRequest):
+    """Crea la cuenta opcional de un ciudadano ya registrado por cédula."""
+    cedula = cedula_valida(body.cedula)
+    if not cedula:
+        raise HTTPException(status_code=400, detail="Cédula inválida")
+    if len(body.password or "") < 8:
+        raise HTTPException(
+            status_code=400,
+            detail="La contraseña debe tener al menos 8 caracteres",
+        )
+
+    try:
+        with conectar() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT id, nombre, cedula, password_hash "
+                        "FROM ciudadanos WHERE cedula = %s LIMIT 1",
+                        (cedula,),
+                    )
+                    fila = cur.fetchone()
+                    if not fila:
+                        raise HTTPException(
+                            status_code=404,
+                            detail=(
+                                "No encontramos un ciudadano con esa cédula. "
+                                "Primero registra un reporte."
+                            ),
+                        )
+                    if fila[3]:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Ya existe una cuenta con esa cédula. Inicia sesión.",
+                        )
+                    cur.execute(
+                        "UPDATE ciudadanos SET password_hash = %s WHERE id = %s",
+                        (hash_password(body.password), fila[0]),
+                    )
+    except psycopg.OperationalError:
+        raise HTTPException(
+            status_code=503, detail="No se pudo conectar con PostgreSQL"
+        )
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500, detail="No se pudo crear la cuenta ciudadana"
+        )
+
+    ciudadano = {"id": fila[0], "nombre": fila[1], "cedula": fila[2]}
+    return {
+        "ok": True,
+        "token": crear_token_cuenta(ciudadano),
+        "ciudadano": ciudadano,
+    }
+
+
+@app.post("/api/cuenta/login")
+def login_cuenta(body: CuentaRequest):
+    """Login de cuenta ciudadana por cédula y contraseña."""
+    cedula = cedula_valida(body.cedula)
+    if not cedula:
+        raise HTTPException(status_code=401, detail="Cédula o contraseña incorrectos")
+    try:
+        with conectar() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, nombre, cedula, password_hash "
+                    "FROM ciudadanos WHERE cedula = %s LIMIT 1",
+                    (cedula,),
+                )
+                fila = cur.fetchone()
+    except psycopg.OperationalError:
+        raise HTTPException(
+            status_code=503, detail="No se pudo conectar con PostgreSQL"
+        )
+
+    if not fila or not verify_password(body.password, fila[3]):
+        raise HTTPException(status_code=401, detail="Cédula o contraseña incorrectos")
+
+    ciudadano = {"id": fila[0], "nombre": fila[1], "cedula": fila[2]}
+    return {
+        "ok": True,
+        "token": crear_token_cuenta(ciudadano),
+        "ciudadano": ciudadano,
+    }
+
+
+@app.post("/api/cuenta/logout")
+def logout_cuenta(
+    x_cuenta_token: str | None = Header(default=None, alias="X-Cuenta-Token"),
+):
+    with CUENTA_LOCK:
+        CUENTA_TOKENS.pop(x_cuenta_token or "", None)
+    return {"ok": True}
+
+
+@app.get("/api/cuenta/reportes")
+def reportes_cuenta(
+    x_cuenta_token: str | None = Header(default=None, alias="X-Cuenta-Token"),
+):
+    """Reportes del ciudadano autenticado; solo lectura y datos propios."""
+    cuenta = cuenta_actual(x_cuenta_token)
+    if not cuenta:
+        raise HTTPException(status_code=401, detail="Sesión no válida o expirada")
+
+    try:
+        with conectar() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT r.codigo_seguimiento, cat.nombre, sub.nombre,
+                           r.ubicacion, r.urgencia, r.descripcion, r.estado,
+                           to_char(r.creado_en, 'YYYY-MM-DD HH24:MI')
+                    FROM reportes r
+                    JOIN subcategorias sub ON sub.id = r.subcategoria_id
+                    JOIN categorias cat ON cat.id = sub.categoria_id
+                    WHERE r.ciudadano_id = %s
+                    ORDER BY r.creado_en DESC
+                    """,
+                    (cuenta["id"],),
+                )
+                filas = cur.fetchall()
+    except psycopg.OperationalError:
+        raise HTTPException(
+            status_code=503, detail="No se pudo conectar con PostgreSQL"
+        )
+
+    reportes = [
+        {
+            "codigo_seguimiento": fila[0],
+            "categoria": fila[1],
+            "subcategoria": fila[2],
+            "ubicacion": fila[3],
+            "urgencia": fila[4],
+            "descripcion": fila[5],
+            "estado": fila[6],
+            "creado_en": fila[7],
+            "fecha": fila[7],
+        }
+        for fila in filas
+    ]
+    return {
+        "ciudadano": {
+            "id": cuenta["id"],
+            "nombre": cuenta["nombre"],
+            "cedula": cuenta["cedula"],
+        },
+        "reportes": reportes,
+    }
 
 
 async def reverse_geocodificar(lat: float, lon: float) -> str | None:

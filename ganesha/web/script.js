@@ -5,9 +5,14 @@ let busy = false;
 let avisoTimer = null;
 let reporteGuardado = null;
 let reporteSeleccionado = null;
+let sesionCuenta = null;
+let reportesCuenta = [];
+let cargandoCuenta = false;
+let modoCuenta = "crear";
 
 const reportesCompletos = new Map();
 const STORAGE_KEY = "ganesha_reportes_v1";
+const CUENTA_KEY = "ganesha_cuenta_v1";
 
 const messagesEl = document.getElementById("messages");
 const avisoEl = document.getElementById("aviso");
@@ -15,24 +20,32 @@ const form = document.getElementById("form");
 const input = document.getElementById("input");
 const sendBtn = document.getElementById("send");
 const modelEl = document.getElementById("model");
-const clearBtn = document.getElementById("clear");
 const newReportBtn = document.getElementById("new-report");
 const chatTitleEl = document.getElementById("chat-title");
-const chatStatusEl = document.getElementById("chat-status");
-const progressValueEl = document.getElementById("progress-value");
 const progressBarEl = document.getElementById("progress-bar");
 const progressTrackEl = document.getElementById("progress-track");
-const progressMissingEl = document.getElementById("progress-missing");
+const progressStatusEl = document.getElementById("progress-status");
 const previewEl = document.getElementById("report-preview");
 const previewEstadoEl = document.getElementById("preview-estado");
 const historyEl = document.getElementById("report-history");
 const historyPanel = document.getElementById("history-panel");
 const previewPanel = document.getElementById("preview-panel");
 const panelOverlay = document.getElementById("panel-overlay");
-const toggleHistoryBtn = document.getElementById("toggle-history");
-const togglePreviewBtn = document.getElementById("toggle-preview");
+const toggleLeftBtn = document.getElementById("toggle-left");
+const toggleRightBtn = document.getElementById("toggle-right");
 const closeHistoryBtn = document.getElementById("close-history");
 const closePreviewBtn = document.getElementById("close-preview");
+const appShell = document.querySelector(".app-shell");
+const cuentaBox = document.getElementById("cuenta-box");
+const cuentaDialog = document.getElementById("cuenta-dialog");
+const cuentaForm = document.getElementById("cuenta-form");
+const cuentaTitulo = document.getElementById("cuenta-title");
+const cuentaEyebrow = document.getElementById("cuenta-eyebrow");
+const cuentaDesc = document.getElementById("cuenta-desc");
+const cuentaCedula = document.getElementById("cuenta-cedula");
+const cuentaPassword = document.getElementById("cuenta-password");
+const cuentaError = document.getElementById("cuenta-error");
+const cuentaSubmit = document.getElementById("cuenta-submit");
 
 const RIOBAMBA = [-1.663, -78.654];
 let mapa = null;
@@ -145,33 +158,50 @@ function registrarReporte(reporte) {
   reporteSeleccionado = codigo;
   reporteGuardado = reporte;
 
+  const resumen = resumenReporte(reporte);
   const historial = cargarHistorial().filter((item) => item.codigo !== codigo);
-  historial.unshift(resumenReporte(reporte));
+  historial.unshift(resumen);
   guardarHistorial(historial);
+
+  if (sesionCuenta) {
+    reportesCuenta = [resumen, ...reportesCuenta.filter((item) => (item.codigo || item.codigo_seguimiento) !== codigo)];
+    cargarReportesCuenta();
+  }
   renderHistorial();
 }
 
 function renderHistorial() {
-  const lista = cargarHistorial();
+  const lista = sesionCuenta ? reportesCuenta : cargarHistorial();
   historyEl.innerHTML = "";
+
+  if (cargandoCuenta && sesionCuenta && !lista.length) {
+    const cargando = document.createElement("p");
+    cargando.className = "history-empty";
+    cargando.textContent = "Cargando tus reportes...";
+    historyEl.appendChild(cargando);
+    return;
+  }
 
   if (!lista.length) {
     const vacio = document.createElement("p");
     vacio.className = "history-empty";
-    vacio.textContent = "Aún no has generado reportes.";
+    vacio.textContent = sesionCuenta
+      ? "Tu cuenta aún no tiene reportes."
+      : "Aún no has generado reportes.";
     historyEl.appendChild(vacio);
     return;
   }
 
   const fragmento = document.createDocumentFragment();
   lista.forEach((item) => {
+    const codigoItem = item.codigo || item.codigo_seguimiento;
     const boton = document.createElement("button");
     boton.type = "button";
-    boton.className = "history-item" + (reporteSeleccionado === item.codigo ? " active" : "");
+    boton.className = "history-item" + (reporteSeleccionado === codigoItem ? " active" : "");
 
     const codigo = document.createElement("span");
     codigo.className = "history-code";
-    codigo.textContent = item.codigo;
+    codigo.textContent = codigoItem;
 
     const titulo = document.createElement("span");
     titulo.className = "history-title";
@@ -180,7 +210,7 @@ function renderHistorial() {
     const meta = document.createElement("span");
     meta.className = "history-meta";
     const fecha = document.createElement("span");
-    fecha.textContent = formatearFecha(item.fecha);
+    fecha.textContent = formatearFecha(item.fecha || item.creado_en);
     const categoria = document.createElement("span");
     categoria.textContent = item.categoria || "—";
     meta.append(fecha, categoria);
@@ -193,58 +223,212 @@ function renderHistorial() {
 }
 
 function mostrarHistorial(item) {
-  reporteSeleccionado = item.codigo;
+  const codigo = item.codigo || item.codigo_seguimiento;
+  reporteSeleccionado = codigo;
   renderHistorial();
-  const completo = reportesCompletos.get(item.codigo);
-  renderPreview(completo || item, {
+
+  const completo = reportesCompletos.get(codigo);
+  const detalle = completo || (item.descripcion ? item : null);
+  renderPreview(detalle || item, {
     guardado: true,
-    resumen: !completo
+    resumen: !detalle
   });
   cerrarPaneles();
-  mostrarAviso(`Vista previa del reporte ${item.codigo}`);
+  mostrarAviso(`Vista previa del reporte ${codigo}`);
+}
+
+/* =========================================================
+   Cuenta ciudadana
+   ========================================================= */
+function cargarSesionCuenta() {
+  try {
+    const data = JSON.parse(localStorage.getItem(CUENTA_KEY) || "null");
+    if (data && data.token && data.ciudadano && data.ciudadano.cedula) {
+      sesionCuenta = data;
+    }
+  } catch {
+    sesionCuenta = null;
+  }
+}
+
+function guardarSesionCuenta(data) {
+  sesionCuenta = data;
+  try {
+    localStorage.setItem(CUENTA_KEY, JSON.stringify(data));
+  } catch {
+    // La sesión queda solo en memoria si localStorage no está disponible.
+  }
+}
+
+function cerrarSesionCuenta() {
+  const token = sesionCuenta && sesionCuenta.token;
+  sesionCuenta = null;
+  reportesCuenta = [];
+  reporteSeleccionado = null;
+  try {
+    localStorage.removeItem(CUENTA_KEY);
+  } catch {
+    // Ignorar bloqueo de localStorage.
+  }
+  if (token) {
+    fetch("/api/cuenta/logout", {
+      method: "POST",
+      headers: { "X-Cuenta-Token": token }
+    }).catch(() => {});
+  }
+  renderCuentaBox();
+  renderHistorial();
+}
+
+function renderCuentaBox() {
+  cuentaBox.innerHTML = "";
+
+  if (sesionCuenta) {
+    const nombre = document.createElement("strong");
+    nombre.textContent = sesionCuenta.ciudadano.nombre || "Ciudadano";
+
+    const fila = document.createElement("div");
+    fila.className = "cuenta-session";
+    const cedula = document.createElement("span");
+    cedula.textContent = `Cédula ${sesionCuenta.ciudadano.cedula}`;
+    const salir = document.createElement("button");
+    salir.type = "button";
+    salir.className = "cuenta-secondary";
+    salir.textContent = "Salir";
+    salir.addEventListener("click", cerrarSesionCuenta);
+    fila.append(cedula, salir);
+    cuentaBox.append(nombre, fila);
+    return;
+  }
+
+  const texto = document.createElement("p");
+  texto.textContent = "Guarda tus reportes y consúltalos cuando quieras.";
+  const abrir = document.createElement("button");
+  abrir.type = "button";
+  abrir.className = "cuenta-login";
+  abrir.textContent = "Iniciar sesión";
+  abrir.addEventListener("click", () => abrirCuenta("login"));
+  cuentaBox.append(texto, abrir);
+}
+
+function abrirCuenta(modo, cedula = "") {
+  modoCuenta = modo;
+  const esCrear = modo === "crear";
+  cuentaTitulo.textContent = esCrear ? "Crear cuenta" : "Iniciar sesión";
+  cuentaEyebrow.textContent = esCrear ? "Guarda tus reportes" : "Cuenta ciudadana";
+  cuentaDesc.textContent = esCrear
+    ? "Usa tu cédula y una contraseña para guardar y consultar tus reportes."
+    : "Ingresa con tu cédula y contraseña.";
+  cuentaSubmit.textContent = esCrear ? "Crear cuenta" : "Ingresar";
+  cuentaCedula.value = cedula || "";
+  cuentaCedula.readOnly = esCrear && Boolean(cedula);
+  cuentaPassword.value = "";
+  cuentaPassword.autocomplete = esCrear ? "new-password" : "current-password";
+  cuentaError.textContent = "";
+  cuentaDialog.showModal();
+  (esCrear && cedula ? cuentaPassword : cuentaCedula).focus();
+}
+
+function cerrarCuenta() {
+  if (cuentaDialog.open) cuentaDialog.close();
+}
+
+async function cargarReportesCuenta() {
+  if (!sesionCuenta) {
+    reportesCuenta = [];
+    renderHistorial();
+    return;
+  }
+
+  cargandoCuenta = true;
+  renderHistorial();
+  try {
+    const respuesta = await fetch("/api/cuenta/reportes", {
+      headers: { "X-Cuenta-Token": sesionCuenta.token }
+    });
+    if (respuesta.status === 401) {
+      cerrarSesionCuenta();
+      return;
+    }
+    const data = await respuesta.json().catch(() => ({}));
+    if (!respuesta.ok) {
+      throw new Error(typeof data.detail === "string" ? data.detail : "No se pudieron cargar tus reportes.");
+    }
+    reportesCuenta = Array.isArray(data.reportes) ? data.reportes : [];
+    if (data.ciudadano) {
+      sesionCuenta.ciudadano = data.ciudadano;
+      guardarSesionCuenta(sesionCuenta);
+    }
+    renderCuentaBox();
+  } catch (error) {
+    mostrarAviso(error instanceof TypeError ? "No se pudo conectar con el servidor." : error.message, "error");
+  } finally {
+    cargandoCuenta = false;
+    renderHistorial();
+  }
+}
+
+function mostrarInvitacionCuenta(reporte) {
+  if (sesionCuenta || !reporte || !reporte.cedula) return;
+  if (messagesEl.querySelector(".cuenta-invite")) return;
+
+  const card = document.createElement("section");
+  card.className = "cuenta-invite";
+  const texto = document.createElement("p");
+  texto.innerHTML = "<strong>¿Deseas guardar tus reportes?</strong> Crea una cuenta con tu cédula y una contraseña.";
+  const acciones = document.createElement("div");
+  acciones.className = "cuenta-invite-actions";
+
+  const crear = document.createElement("button");
+  crear.type = "button";
+  crear.textContent = "Crear cuenta";
+  crear.addEventListener("click", () => {
+    card.remove();
+    abrirCuenta("crear", reporte.cedula);
+  });
+
+  const despues = document.createElement("button");
+  despues.type = "button";
+  despues.className = "cuenta-secondary";
+  despues.textContent = "Ahora no";
+  despues.addEventListener("click", () => card.remove());
+
+  acciones.append(crear, despues);
+  card.append(texto, acciones);
+  messagesEl.appendChild(card);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
 /* =========================================================
    Progreso del reporte
    ========================================================= */
 const CAMPOS_PROGRESO = [
-  { etiqueta: "describir el problema", listo: (d) => Boolean((d.hechos || []).length || d.descripcion) },
-  { etiqueta: "la ubicación", listo: (d) => Boolean(d.ubicacion) },
-  { etiqueta: "marcar el punto en el mapa", listo: (d) => d.latitud != null && d.longitud != null },
-  { etiqueta: "tu nombre", listo: (d) => Boolean(d.nombre) },
-  { etiqueta: "tu cédula", listo: (d) => Boolean(d.cedula) },
-  { etiqueta: "a quién afecta", listo: (d) => Boolean(d.afectados) },
-  { etiqueta: "desde cuándo", listo: (d) => Boolean(d.desde_cuando) },
-  { etiqueta: "personas vulnerables", listo: (d) => Boolean(d.grupos_vulnerables) },
-  { etiqueta: "si bloquea el paso", listo: (d) => Boolean(d.bloqueo) },
-  { etiqueta: "qué necesitas del municipio", listo: (d) => Boolean(d.solicitud) },
-  { etiqueta: "si hay peligro inmediato", listo: (d) => d.riesgo === "si" || d.riesgo === "no" || d.riesgo === "no_determinado" }
+  (d) => Boolean((d.hechos || []).length || d.descripcion),
+  (d) => Boolean(d.ubicacion),
+  (d) => d.latitud != null && d.longitud != null,
+  (d) => Boolean(d.nombre),
+  (d) => Boolean(d.cedula),
+  (d) => Boolean(d.afectados),
+  (d) => Boolean(d.desde_cuando),
+  (d) => Boolean(d.grupos_vulnerables),
+  (d) => Boolean(d.bloqueo),
+  (d) => Boolean(d.solicitud),
+  (d) => d.riesgo === "si" || d.riesgo === "no" || d.riesgo === "no_determinado"
 ];
 
-function actualizarProgreso(porcentaje, faltantes, completo = false) {
-  progressValueEl.textContent = `${porcentaje}%`;
+function actualizarProgreso(porcentaje, completo = false) {
   progressBarEl.style.width = `${porcentaje}%`;
   progressBarEl.classList.toggle("completo", completo || porcentaje === 100);
   progressTrackEl.setAttribute("aria-valuenow", String(porcentaje));
-
+  progressStatusEl.hidden = !completo;
   if (completo) {
-    progressMissingEl.textContent = "Reporte generado. Guarda tu código de seguimiento.";
-  } else if (!faltantes.length) {
-    progressMissingEl.textContent = "Todo listo para generar tu reporte.";
-  } else {
-    progressMissingEl.textContent = `Falta: ${faltantes.join(" · ")}`;
+    progressStatusEl.textContent = "Tu reporte ha sido registrado.";
   }
 }
 
 function calcularProgreso() {
-  const listos = CAMPOS_PROGRESO.filter((campo) => campo.listo(datos));
-  const faltantes = CAMPOS_PROGRESO
-    .filter((campo) => !campo.listo(datos))
-    .map((campo) => campo.etiqueta);
-  return {
-    porcentaje: Math.round((listos.length / CAMPOS_PROGRESO.length) * 100),
-    faltantes
-  };
+  const listos = CAMPOS_PROGRESO.filter((listo) => listo(datos));
+  return Math.round((listos.length / CAMPOS_PROGRESO.length) * 100);
 }
 
 /* =========================================================
@@ -298,10 +482,9 @@ function renderPreview(reporte, opciones = {}) {
   previewEstadoEl.textContent = guardado ? "Generado" : "Borrador";
   previewEstadoEl.classList.add(guardado ? "generado" : "borrador");
 
-  const chips = [];
-  if (categoria) chips.push(`<span class="preview-chip">${esc(categoria)}</span>`);
-  if (subcategoria) chips.push(`<span class="preview-chip">${esc(subcategoria)}</span>`);
-  if (urgencia) chips.push(`<span class="preview-chip ${esc(urgencia)}">Urgencia ${esc(urgencia)}</span>`);
+  const metaLinea = [categoria, subcategoria, urgencia ? `Urgencia ${urgencia}` : ""]
+    .filter(Boolean)
+    .join(" · ");
 
   const contacto = reporte.telefono || reporte.correo || "—";
   const ciudadano = !resumen
@@ -327,7 +510,7 @@ function renderPreview(reporte, opciones = {}) {
       <header class="preview-doc-head">
         <p class="preview-kicker">${guardado ? "Reporte ciudadano generado" : "Reporte en preparación"}</p>
         <h3>${esc(subcategoria)}</h3>
-        <div class="preview-chips">${chips.join("")}</div>
+        <p class="preview-meta-line">${esc(metaLinea)}</p>
       </header>
 
       ${codigo ? `
@@ -397,20 +580,6 @@ function actualizarTitulo() {
   }
 }
 
-function actualizarEstadoChat() {
-  if (busy) {
-    chatStatusEl.textContent = "Pensando...";
-  } else if (datos.emergencia) {
-    chatStatusEl.textContent = "Derivado al 911";
-  } else if (datos.fuera_de_alcance) {
-    chatStatusEl.textContent = "Fuera de alcance";
-  } else if (reporteGuardado) {
-    chatStatusEl.textContent = "Reporte generado";
-  } else {
-    chatStatusEl.textContent = "En línea";
-  }
-}
-
 function actualizarDatos() {
   const sinDatos = !(datos.hechos || []).length
     && !datos.descripcion
@@ -418,15 +587,7 @@ function actualizarDatos() {
     && !datos.nombre
     && !datos.cedula;
 
-  if (reporteGuardado) {
-    actualizarProgreso(100, [], true);
-  } else {
-    const progreso = calcularProgreso();
-    actualizarProgreso(progreso.porcentaje, sinDatos ? [] : progreso.faltantes);
-    if (sinDatos) {
-      progressMissingEl.textContent = "Cuéntame qué está pasando para comenzar.";
-    }
-  }
+  actualizarProgreso(reporteGuardado ? 100 : calcularProgreso(), Boolean(reporteGuardado));
 
   if (reporteGuardado) {
     renderPreview(reporteGuardado, { guardado: true });
@@ -437,7 +598,6 @@ function actualizarDatos() {
   }
 
   actualizarTitulo();
-  actualizarEstadoChat();
 }
 
 /* =========================================================
@@ -688,12 +848,10 @@ function showThinking() {
 function setBusy(value) {
   busy = value;
   sendBtn.disabled = value;
-  clearBtn.disabled = value;
   newReportBtn.disabled = value;
   modelEl.disabled = value;
   if (geoBtn) geoBtn.disabled = value;
   if (confirmarBtn) confirmarBtn.disabled = value || datos.latitud == null;
-  actualizarEstadoChat();
 }
 
 function resumirTexto(texto, maximo = 170) {
@@ -771,12 +929,39 @@ function abrirPanel(nombre) {
   historyPanel.classList.toggle("is-open", nombre === "history");
   previewPanel.classList.toggle("is-open", nombre === "preview");
   panelOverlay.hidden = false;
+  actualizarBotonesPaneles();
 }
 
 function cerrarPaneles() {
   historyPanel.classList.remove("is-open");
   previewPanel.classList.remove("is-open");
   panelOverlay.hidden = true;
+  actualizarBotonesPaneles();
+}
+
+function actualizarBotonesPaneles() {
+  const escritorio = window.matchMedia("(min-width: 981px)").matches;
+  if (escritorio) {
+    toggleLeftBtn.setAttribute("aria-pressed", String(!appShell.classList.contains("left-closed")));
+    toggleRightBtn.setAttribute("aria-pressed", String(!appShell.classList.contains("right-closed")));
+  } else {
+    toggleLeftBtn.setAttribute("aria-pressed", String(historyPanel.classList.contains("is-open")));
+    toggleRightBtn.setAttribute("aria-pressed", String(previewPanel.classList.contains("is-open")));
+  }
+}
+
+function alternarPanel(lado) {
+  if (window.matchMedia("(min-width: 981px)").matches) {
+    const clase = lado === "left" ? "left-closed" : "right-closed";
+    appShell.classList.toggle(clase);
+    actualizarBotonesPaneles();
+    return;
+  }
+
+  const panel = lado === "left" ? historyPanel : previewPanel;
+  const abrir = !panel.classList.contains("is-open");
+  cerrarPaneles();
+  if (abrir) abrirPanel(lado === "left" ? "history" : "preview");
 }
 
 /* =========================================================
@@ -853,6 +1038,7 @@ async function enviarTexto(texto, evento = null) {
       registrarReporte(reporte);
       actualizarDatos();
       mostrarCodigoSeguimiento(data.codigo_seguimiento);
+      mostrarInvitacionCuenta(reporte);
       mostrarAviso(data.reporte_id ? `Reporte #${data.reporte_id} registrado` : "Reporte registrado");
       abrirPanel("preview");
     } else {
@@ -888,30 +1074,88 @@ function confirmarUbicacion() {
   enviarTexto("Ya marqué el punto en el mapa.", "ubicacion_confirmada");
 }
 
-clearBtn.addEventListener("click", () => {
-  iniciarChat();
-  input.focus();
-});
 newReportBtn.addEventListener("click", () => {
   iniciarChat();
   input.focus();
 });
 
-toggleHistoryBtn.addEventListener("click", () => {
-  if (historyPanel.classList.contains("is-open")) cerrarPaneles();
-  else abrirPanel("history");
-});
-togglePreviewBtn.addEventListener("click", () => {
-  if (previewPanel.classList.contains("is-open")) cerrarPaneles();
-  else abrirPanel("preview");
-});
+toggleLeftBtn.addEventListener("click", () => alternarPanel("left"));
+toggleRightBtn.addEventListener("click", () => alternarPanel("right"));
 closeHistoryBtn.addEventListener("click", cerrarPaneles);
 closePreviewBtn.addEventListener("click", cerrarPaneles);
 panelOverlay.addEventListener("click", cerrarPaneles);
 
-window.addEventListener("resize", () => {
-  if (window.matchMedia("(min-width: 981px)").matches) cerrarPaneles();
+cuentaCedula.addEventListener("input", () => {
+  cuentaCedula.value = cuentaCedula.value.replace(/\D/g, "").slice(0, 10);
 });
 
+document.getElementById("cuenta-cerrar").addEventListener("click", cerrarCuenta);
+document.getElementById("cuenta-cancelar").addEventListener("click", cerrarCuenta);
+cuentaDialog.addEventListener("click", (event) => {
+  if (event.target === cuentaDialog) cerrarCuenta();
+});
+
+cuentaForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  cuentaError.textContent = "";
+
+  const cedula = cuentaCedula.value.trim();
+  const password = cuentaPassword.value;
+  if (!/^\d{10}$/.test(cedula)) {
+    cuentaError.textContent = "Ingresa una cédula de 10 dígitos.";
+    cuentaCedula.focus();
+    return;
+  }
+  if (password.length < 8) {
+    cuentaError.textContent = "La contraseña debe tener al menos 8 caracteres.";
+    cuentaPassword.focus();
+    return;
+  }
+
+  cuentaSubmit.disabled = true;
+  const textoBoton = cuentaSubmit.textContent;
+  cuentaSubmit.textContent = "Procesando...";
+
+  try {
+    const url = modoCuenta === "crear" ? "/api/cuenta/crear" : "/api/cuenta/login";
+    const respuesta = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cedula, password })
+    });
+    const data = await respuesta.json().catch(() => ({}));
+    if (!respuesta.ok) {
+      throw new Error(typeof data.detail === "string" ? data.detail : "No se pudo completar la operación.");
+    }
+
+    guardarSesionCuenta({ token: data.token, ciudadano: data.ciudadano });
+    renderCuentaBox();
+    cerrarCuenta();
+    document.querySelector(".cuenta-invite")?.remove();
+    mostrarAviso(modoCuenta === "crear" ? "Cuenta creada. Tus reportes quedan guardados." : "Sesión iniciada.");
+    await cargarReportesCuenta();
+  } catch (error) {
+    cuentaError.textContent = error instanceof TypeError
+      ? "No se pudo conectar con el servidor."
+      : error.message;
+  } finally {
+    cuentaSubmit.disabled = false;
+    cuentaSubmit.textContent = textoBoton;
+  }
+});
+
+window.addEventListener("resize", () => {
+  if (window.matchMedia("(min-width: 981px)").matches) {
+    historyPanel.classList.remove("is-open");
+    previewPanel.classList.remove("is-open");
+    panelOverlay.hidden = true;
+  }
+  actualizarBotonesPaneles();
+});
+
+actualizarBotonesPaneles();
+cargarSesionCuenta();
+renderCuentaBox();
 iniciarChat();
+if (sesionCuenta) cargarReportesCuenta();
 input.focus();
