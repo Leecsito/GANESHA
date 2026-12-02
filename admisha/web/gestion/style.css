@@ -753,6 +753,52 @@
   }
 }
 
+/* Accesos móviles a filtros y detalle */
+.gestion-mobile-btn { display: none; }
+
+@media (max-width: 720px) {
+  .gestion-mobile-btn {
+    position: fixed;
+    top: auto;
+    bottom: 14px;
+    z-index: 1200;
+    display: inline-flex;
+  }
+
+  .gestion-mobile-btn-left { left: 14px; }
+  .gestion-mobile-btn-right { right: 14px; }
+
+  .gestion-main { padding-bottom: 76px; }
+
+  .queue-list { padding-bottom: 76px; }
+
+  .op-panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1400;
+    width: min(92vw, 440px);
+    max-height: none;
+    padding-top: 12px;
+    border-radius: 16px 0 0 16px;
+    background: var(--panel);
+    visibility: hidden;
+    transform: translateX(102%);
+    transition: transform .24s ease, visibility .24s;
+    box-shadow: -18px 0 50px rgba(29, 53, 109, 0.2);
+  }
+
+  .op-panel.is-open {
+    visibility: visible;
+    transform: translateX(0);
+  }
+
+  body.gestion-body.mobile-panel-open {
+    overflow: hidden;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .filters-reset {
     transition: none;

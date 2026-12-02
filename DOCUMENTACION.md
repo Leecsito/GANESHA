@@ -1170,6 +1170,7 @@ El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `catego
 - Tras cada acción se actualizan el detalle y la cola con la respuesta del backend; el WebSocket termina de sincronizar el resto. Todos los datos del usuario se pintan con `textContent` y nodos del DOM, no con `innerHTML`.
 - Los errores de carga del detalle o de las acciones se muestran dentro del panel, sin recargar la página. Si el reporte seleccionado desaparece del snapshot, el panel vuelve a “Sin selección”.
 - Reparto de anchos: filtros 320 px, cola flexible y detalle operativo `clamp(400px, 37vw, 660px)` para darle más anchura; por debajo de 1180 px se ajusta a 300 px y `clamp(360px, 33vw, 430px)`. Por debajo de 980 px las columnas se apilan y los KPIs usan `auto-fit` con mínimo de 160 px (dos columnas en móvil y una en pantallas muy estrechas).
+- En ≤720 px los paneles “Filtros” y “Detalle operativo” se abren como cajones laterales con dos botones flotantes (“Filtros” y “Reporte”), backdrop, cierre con × o Escape, foco atrapado y retorno al botón. Al seleccionar una tarjeta se abre automáticamente el detalle; la cola ocupa el ancho completo.
 
 ### H. Ciudadanos
 

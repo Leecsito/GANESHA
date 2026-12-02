@@ -38,6 +38,15 @@ function iniciar(sesion) {
   const detalleEl = document.getElementById("detalle");
   const detalleBadge = document.getElementById("detalle-badge");
 
+  const panelFiltros = document.getElementById("panel-filtros-gestion");
+  const panelDetalle = document.getElementById("panel-detalle-gestion");
+  const toggleFiltrosBtn = document.getElementById("toggle-filtros-movil");
+  const toggleDetalleBtn = document.getElementById("toggle-detalle-movil");
+  const cerrarFiltrosBtn = document.getElementById("cerrar-filtros-movil");
+  const cerrarDetalleBtn = document.getElementById("cerrar-detalle-movil");
+  const mobileBackdrop = document.getElementById("gestion-panel-backdrop");
+  const mobileMedia = window.matchMedia("(max-width: 720px)");
+
   let reportes = [];
   let detalleActual = null;
   let seleccionadoId = null;
@@ -49,6 +58,7 @@ function iniciar(sesion) {
   let cerrando = false;
   let categorias = [];
   let firmaCategorias = "";
+  let panelMovil = null;
 
   const filtros = {
     texto: "",
@@ -873,6 +883,9 @@ function iniciar(sesion) {
       detalleEl.replaceChildren(
         crearElemento("p", "op-loading", "Cargando detalle...")
       );
+      if (mobileMedia.matches) {
+        abrirPanelMovil(panelDetalle, toggleDetalleBtn);
+      }
     }
 
     try {
@@ -887,6 +900,87 @@ function iniciar(sesion) {
         detalleEl.replaceChildren(crearAlerta(mensajeError(error)));
       }
     }
+  }
+
+  function atraparFocoPanel(event) {
+    if (!panelMovil || event.key !== "Tab") return;
+
+    const enfocables = [...panelMovil.panel.querySelectorAll(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )].filter((elemento) => elemento.offsetParent !== null && !elemento.closest("[hidden]"));
+
+    if (!enfocables.length) return;
+
+    const primero = enfocables[0];
+    const ultimo = enfocables[enfocables.length - 1];
+
+    if (event.shiftKey && document.activeElement === primero) {
+      event.preventDefault();
+      ultimo.focus();
+    } else if (!event.shiftKey && document.activeElement === ultimo) {
+      event.preventDefault();
+      primero.focus();
+    }
+  }
+
+  function cerrarPanelMovil(devolverFoco = true) {
+    if (!panelMovil) {
+      mobileBackdrop.hidden = true;
+      document.body.classList.remove("mobile-panel-open");
+      return;
+    }
+
+    const { panel, boton } = panelMovil;
+    panel.classList.remove("is-open");
+    panel.setAttribute("aria-hidden", "true");
+    boton.setAttribute("aria-expanded", "false");
+    mobileBackdrop.hidden = true;
+    document.body.classList.remove("mobile-panel-open");
+    panelMovil = null;
+
+    if (devolverFoco) boton.focus();
+  }
+
+  function abrirPanelMovil(panel, boton) {
+    if (!mobileMedia.matches) return;
+    if (panelMovil) cerrarPanelMovil(false);
+
+    panel.classList.add("is-open");
+    panel.removeAttribute("aria-hidden");
+    boton.setAttribute("aria-expanded", "true");
+    mobileBackdrop.hidden = false;
+    document.body.classList.add("mobile-panel-open");
+    panelMovil = { panel, boton };
+
+    const cerrar = panel.querySelector(".mobile-panel-close");
+    if (cerrar) cerrar.focus();
+  }
+
+  function alternarPanelMovil(panel, boton) {
+    if (!mobileMedia.matches) return;
+    if (panelMovil && panelMovil.panel === panel) {
+      cerrarPanelMovil();
+      return;
+    }
+    abrirPanelMovil(panel, boton);
+  }
+
+  function ajustarPanelesMoviles() {
+    if (mobileMedia.matches) {
+      if (!panelMovil) {
+        panelFiltros.setAttribute("aria-hidden", "true");
+        panelDetalle.setAttribute("aria-hidden", "true");
+      }
+      return;
+    }
+
+    cerrarPanelMovil(false);
+    panelFiltros.removeAttribute("aria-hidden");
+    panelDetalle.removeAttribute("aria-hidden");
+    mobileBackdrop.hidden = true;
+    document.body.classList.remove("mobile-panel-open");
+    toggleFiltrosBtn.setAttribute("aria-expanded", "false");
+    toggleDetalleBtn.setAttribute("aria-expanded", "false");
   }
 
   function reemplazarReporte(actualizado) {
@@ -1137,6 +1231,28 @@ function iniciar(sesion) {
     actualizarRangos();
     render();
   });
+
+  toggleFiltrosBtn.addEventListener("click", () =>
+    alternarPanelMovil(panelFiltros, toggleFiltrosBtn)
+  );
+  toggleDetalleBtn.addEventListener("click", () =>
+    alternarPanelMovil(panelDetalle, toggleDetalleBtn)
+  );
+  cerrarFiltrosBtn.addEventListener("click", () => cerrarPanelMovil());
+  cerrarDetalleBtn.addEventListener("click", () => cerrarPanelMovil());
+  mobileBackdrop.addEventListener("click", () => cerrarPanelMovil());
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") cerrarPanelMovil();
+    if (event.key === "Tab") atraparFocoPanel(event);
+  });
+
+  if (typeof mobileMedia.addEventListener === "function") {
+    mobileMedia.addEventListener("change", ajustarPanelesMoviles);
+  } else {
+    mobileMedia.addListener(ajustarPanelesMoviles);
+  }
+  ajustarPanelesMoviles();
 
   window.addEventListener("beforeunload", () => {
     cerrando = true;

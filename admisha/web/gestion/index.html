@@ -57,7 +57,8 @@
     </section>
 
     <div class="gestion-grid">
-      <aside class="panel filters gestion-filters" aria-labelledby="filtros-titulo">
+      <aside id="panel-filtros-gestion" class="panel filters gestion-filters" aria-labelledby="filtros-titulo">
+        <button id="cerrar-filtros-movil" class="mobile-panel-close" type="button" aria-label="Cerrar filtros">×</button>
         <div class="gestion-filters-head">
           <h2 id="filtros-titulo">Filtros</h2>
           <button id="reiniciar" class="filters-reset" type="button" aria-label="Reiniciar filtros" title="Reiniciar filtros">
@@ -144,7 +145,8 @@
         </div>
       </section>
 
-      <aside class="panel op-panel" aria-labelledby="detalle-titulo">
+      <aside id="panel-detalle-gestion" class="panel op-panel" aria-labelledby="detalle-titulo">
+        <button id="cerrar-detalle-movil" class="mobile-panel-close" type="button" aria-label="Cerrar detalle operativo">×</button>
         <div class="op-head">
           <h2 id="detalle-titulo">Detalle operativo</h2>
           <span id="detalle-badge" class="op-head-badge">Sin selección</span>
@@ -163,6 +165,16 @@
       </aside>
     </div>
   </main>
+
+  <button id="toggle-filtros-movil" class="mobile-map-btn gestion-mobile-btn gestion-mobile-btn-left" type="button" aria-controls="panel-filtros-gestion" aria-expanded="false" aria-label="Mostrar u ocultar filtros">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+    Filtros
+  </button>
+  <button id="toggle-detalle-movil" class="mobile-map-btn gestion-mobile-btn gestion-mobile-btn-right" type="button" aria-controls="panel-detalle-gestion" aria-expanded="false" aria-label="Mostrar u ocultar el reporte seleccionado">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H7l-3 3V5z"/></svg>
+    Reporte
+  </button>
+  <div id="gestion-panel-backdrop" class="mobile-panel-backdrop" hidden></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="../header/header.js"></script>
