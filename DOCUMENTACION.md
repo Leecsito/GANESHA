@@ -1020,7 +1020,7 @@ ollama list
 
 #### Transcripción local de audio
 
-La Fase 1 usa `faster-whisper==1.2.1` con `CTranslate2==4.9.1`, `PyAV==16.1.0` y el modelo `small` en CPU (`int8`). No usa Ollama para audio. El modelo se descarga en el primer uso; para un servidor sin internet, predescargarlo y definir `WHISPER_DOWNLOAD_ROOT` con la carpeta de caché.
+La Fase 1 usa `faster-whisper==1.2.1` con `CTranslate2==4.9.1`, `PyAV==16.1.0` y el modelo `small` en CPU (`int8`). No usa Ollama para audio. El modelo se descarga en el primer uso; para un servidor sin internet, predescargarlo y definir `WHISPER_DOWNLOAD_ROOT` con la carpeta de caché. Al iniciar el servidor se precarga en un hilo daemon para evitar los ~17 s del primer audio; `GANESHA_PRELOAD_AUDIO=0` desactiva esa precarga (pruebas).
 
 ```bash
 # Opcional: forzar una carpeta de caché local del modelo
@@ -1109,6 +1109,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 | `WHISPER_MODELO` | `ganesha/main.py` | `small` | Modelo de transcripción local |
 | `WHISPER_DEVICE` / `WHISPER_COMPUTE_TYPE` | `ganesha/main.py` | `cpu` / `int8` | Ejecución de faster-whisper |
 | `WHISPER_DOWNLOAD_ROOT` | `ganesha/main.py` | `None` | Carpeta opcional de caché; si no se define, usa Hugging Face |
+| `GANESHA_PRELOAD_AUDIO` | `ganesha/main.py` | `1` | `0` desactiva la precarga en segundo plano; las pruebas la fijan en `0` |
 | `VOCABULARIO_RIOBAMBA` | `ganesha/main.py` | Tupla de términos | Prompt inicial de vocabulario local |
 | `AUDIO_MAX_BYTES` | `ganesha/main.py` | `10485760` | Límite de 10 MB |
 | `AUDIO_MIN_SEGUNDOS` / `AUDIO_MAX_SEGUNDOS` | `ganesha/main.py` | `1` / `60` | Duración válida |

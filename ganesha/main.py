@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -33,6 +34,9 @@ WHISPER_MODELO = "small"
 WHISPER_DEVICE = "cpu"
 WHISPER_COMPUTE_TYPE = "int8"
 WHISPER_DOWNLOAD_ROOT = os.getenv("WHISPER_DOWNLOAD_ROOT") or None
+GANESHA_PRELOAD_AUDIO = os.getenv("GANESHA_PRELOAD_AUDIO", "1").lower() not in {
+    "0", "false", "no",
+}
 VOCABULARIO_RIOBAMBA = (
     "Riobamba",
     "Daniel León Borja",
@@ -397,7 +401,32 @@ NUMEROS_TEXTO = {
     "diez": 10,
 }
 
-app = FastAPI(title="GANESHA Ciudadano")
+def _precargar_audio_en_segundo_plano() -> None:
+    """Carga faster-whisper al iniciar sin bloquear el arranque ni el chat."""
+    if not GANESHA_PRELOAD_AUDIO:
+        return
+
+    def cargar() -> None:
+        try:
+            _cargar_modelo_whisper()
+        except Exception:
+            # El endpoint de audio responderá 503; el chat de texto sigue vivo.
+            pass
+
+    threading.Thread(
+        target=cargar,
+        name="ganesha-whisper-preload",
+        daemon=True,
+    ).start()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    _precargar_audio_en_segundo_plano()
+    yield
+
+
+app = FastAPI(title="GANESHA Ciudadano", lifespan=lifespan)
 
 
 @app.get("/ganesha.svg", include_in_schema=False)

@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """Pruebas del endpoint de notas de voz, sin modelo real ni PostgreSQL."""
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+os.environ["GANESHA_PRELOAD_AUDIO"] = "0"
 
 from fastapi.testclient import TestClient
 
@@ -28,6 +31,9 @@ class AudioTest(unittest.TestCase):
 
     def _archivo(self, contenido=b"audio-falso", nombre="audio.ogg"):
         return {"file": (nombre, contenido, "audio/ogg")}
+
+    def test_precarga_desactivada_en_pruebas(self):
+        self.assertFalse(main.GANESHA_PRELOAD_AUDIO)
 
     def test_formato_por_contenido(self):
         self.assertTrue(main._formato_audio_valido("matroska,webm", "opus"))
