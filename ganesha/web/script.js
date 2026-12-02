@@ -490,7 +490,7 @@ function renderPreview(reporte, opciones = {}) {
     previewEstadoEl.textContent = "Sin generar";
     previewEl.innerHTML = `
       <div class="preview-empty">
-        <div class="preview-empty-icon" aria-hidden="true">◌</div>
+        <div class="preview-empty-icon" aria-hidden="true"><i class="fa-solid fa-file-circle-plus"></i></div>
         <h3>Aún no hay un reporte</h3>
         <p>Completa la conversación y aquí aparecerá la vista previa del reporte generado.</p>
       </div>
@@ -651,8 +651,8 @@ function mostrarMapa() {
     <div class="mapa-resultados"></div>
     <div class="mapa-lienzo"></div>
     <div class="mapa-acciones">
-      <button type="button" class="mapa-gps">📍 Usar mi ubicación</button>
-      <button type="button" class="mapa-confirmar" disabled>✓ Confirmar ubicación</button>
+      <button type="button" class="mapa-gps"><i class="fa-solid fa-location-dot" aria-hidden="true"></i> Usar mi ubicación</button>
+      <button type="button" class="mapa-confirmar" disabled><i class="fa-solid fa-check" aria-hidden="true"></i> Confirmar ubicación</button>
     </div>
   `;
   messagesEl.appendChild(mapaCard);
@@ -889,7 +889,15 @@ function resumirTexto(texto, maximo = 170) {
 }
 
 function mostrarAviso(texto, tipo = "ok") {
-  avisoEl.textContent = (tipo === "ok" ? "✓ " : "! ") + texto;
+  const icono = document.createElement("i");
+  icono.className = tipo === "ok"
+    ? "fa-solid fa-circle-check"
+    : "fa-solid fa-triangle-exclamation";
+  icono.setAttribute("aria-hidden", "true");
+  const contenido = document.createElement("span");
+  contenido.textContent = texto;
+  avisoEl.replaceChildren(icono, contenido);
+  avisoEl.classList.toggle("error", tipo !== "ok");
   avisoEl.classList.add("visible");
   clearTimeout(avisoTimer);
   avisoTimer = setTimeout(() => avisoEl.classList.remove("visible"), 3000);
@@ -897,8 +905,8 @@ function mostrarAviso(texto, tipo = "ok") {
 
 function ocultarAviso() {
   clearTimeout(avisoTimer);
-  avisoEl.classList.remove("visible");
-  avisoEl.textContent = "";
+  avisoEl.classList.remove("visible", "error");
+  avisoEl.replaceChildren();
 }
 
 /* =========================================================

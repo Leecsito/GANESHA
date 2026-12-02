@@ -6,6 +6,7 @@
   <title>GANESHA · Geoportal de reportes</title>
   <link rel="icon" type="image/svg+xml" href="/ganesha.svg">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="../header/header.css">
 </head>
@@ -14,7 +15,7 @@
 
   <main class="layout">
     <aside id="panel-filtros" class="panel filters" aria-labelledby="filtros-titulo">
-      <button id="cerrar-filtros" class="mobile-panel-close" type="button" aria-label="Cerrar filtros">×</button>
+      <button id="cerrar-filtros" class="mobile-panel-close" type="button" aria-label="Cerrar filtros"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       <div class="panel-heading">
         <div>
           <div class="filters-heading">
@@ -117,7 +118,7 @@
     </section>
 
     <aside id="panel-reportes" class="panel live-panel">
-      <button id="cerrar-reportes" class="mobile-panel-close" type="button" aria-label="Cerrar reportes en vivo">×</button>
+      <button id="cerrar-reportes" class="mobile-panel-close" type="button" aria-label="Cerrar reportes en vivo"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       <div class="live-heading">
         <div>
           <h2>Reportes en vivo</h2>
@@ -140,7 +141,7 @@
         <p class="detail-eyebrow">Gestión de reporte</p>
         <h2 id="detalle-titulo">Detalle</h2>
       </div>
-      <button id="detalle-cerrar" class="detail-close" type="button" aria-label="Cerrar detalle">×</button>
+      <button id="detalle-cerrar" class="detail-close" type="button" aria-label="Cerrar detalle"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
     </header>
     <div id="detalle-body" class="detail-body">
       <p class="empty-state">Selecciona un reporte para ver su detalle.</p>

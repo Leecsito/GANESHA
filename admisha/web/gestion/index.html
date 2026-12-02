@@ -6,6 +6,7 @@
   <title>GANESHA · Gestión de reportes</title>
   <link rel="icon" type="image/svg+xml" href="/ganesha.svg">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css">
   <link rel="stylesheet" href="../geoportal/style.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="../header/header.css">
@@ -58,7 +59,7 @@
 
     <div class="gestion-grid">
       <aside id="panel-filtros-gestion" class="panel filters gestion-filters" aria-labelledby="filtros-titulo">
-        <button id="cerrar-filtros-movil" class="mobile-panel-close" type="button" aria-label="Cerrar filtros">×</button>
+        <button id="cerrar-filtros-movil" class="mobile-panel-close" type="button" aria-label="Cerrar filtros"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         <div class="gestion-filters-head">
           <h2 id="filtros-titulo">Filtros</h2>
           <button id="reiniciar" class="filters-reset" type="button" aria-label="Reiniciar filtros" title="Reiniciar filtros">
@@ -146,7 +147,7 @@
       </section>
 
       <aside id="panel-detalle-gestion" class="panel op-panel" aria-labelledby="detalle-titulo">
-        <button id="cerrar-detalle-movil" class="mobile-panel-close" type="button" aria-label="Cerrar detalle operativo">×</button>
+        <button id="cerrar-detalle-movil" class="mobile-panel-close" type="button" aria-label="Cerrar detalle operativo"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         <div class="op-head">
           <h2 id="detalle-titulo">Detalle operativo</h2>
           <span id="detalle-badge" class="op-head-badge">Sin selección</span>

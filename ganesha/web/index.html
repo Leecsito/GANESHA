@@ -6,6 +6,7 @@
   <title>GANESHA · Ciudadano</title>
   <link rel="icon" type="image/svg+xml" href="/ganesha.svg">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -37,7 +38,7 @@
       </div>
 
       <button id="new-report" class="new-report-btn" type="button">
-        <span aria-hidden="true">+</span> Nuevo reporte
+        <i class="fa-solid fa-plus" aria-hidden="true"></i> Nuevo reporte
       </button>
 
       <div class="sidebar-section">
@@ -67,7 +68,7 @@
           <button id="audio-cancelar" class="audio-accion audio-secondary" type="button">Cancelar</button>
         </div>
         <form id="form">
-          <button id="audio-grabar" class="composer-icon" type="button" aria-label="Grabar nota de voz" aria-pressed="false" title="Grabar nota de voz">🎙️</button>
+          <button id="audio-grabar" class="composer-icon" type="button" aria-label="Grabar nota de voz" aria-pressed="false" title="Grabar nota de voz"><i class="fa-solid fa-microphone" aria-hidden="true"></i></button>
           <input id="input" type="text" placeholder="Escribe un mensaje..." autocomplete="off" aria-label="Mensaje para GANESHA">
           <button id="send" type="submit">Enviar</button>
         </form>
@@ -84,7 +85,7 @@
       </div>
       <div id="report-preview" class="report-preview">
         <div class="preview-empty">
-          <div class="preview-empty-icon" aria-hidden="true">◌</div>
+          <div class="preview-empty-icon" aria-hidden="true"><i class="fa-solid fa-file-circle-plus"></i></div>
           <h3>Aún no hay un reporte</h3>
           <p>Completa la conversación y aquí aparecerá la vista previa del reporte generado.</p>
         </div>
@@ -101,7 +102,7 @@
           <p class="cuenta-eyebrow" id="cuenta-eyebrow">Cuenta ciudadana</p>
           <h2 id="cuenta-title">Crear cuenta</h2>
         </div>
-        <button id="cuenta-cerrar" class="panel-close" type="button" aria-label="Cerrar">×</button>
+        <button id="cuenta-cerrar" class="panel-close" type="button" aria-label="Cerrar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       </div>
       <p id="cuenta-desc" class="cuenta-desc">
         Guarda tus reportes y consúltalos cuando quieras.
@@ -126,7 +127,7 @@
           <p class="cuenta-eyebrow">Nota de voz</p>
           <h2>Antes de grabar un audio</h2>
         </div>
-        <button id="audio-cerrar" class="panel-close" type="button" aria-label="Cerrar">×</button>
+        <button id="audio-cerrar" class="panel-close" type="button" aria-label="Cerrar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       </div>
       <p class="cuenta-desc">
         El audio se transcribirá automáticamente y el archivo de audio se eliminará al terminar. Solo se guardará el texto de la transcripción, que podrás revisar y editar antes de enviarlo. No incluyas datos de terceros ni documentos. Puedes continuar escribiendo si prefieres no grabar.

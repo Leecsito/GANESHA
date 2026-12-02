@@ -479,7 +479,8 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 }
 
 .new-report-btn:hover { background: var(--blush); border-color: var(--magenta); }
-.new-report-btn span { font-size: 18px; line-height: 1; color: var(--magenta); }
+.new-report-btn span,
+.new-report-btn i { font-size: 16px; line-height: 1; color: var(--magenta); }
 
 .sidebar-section {
   margin-top: 22px;
@@ -873,6 +874,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
   font-weight: 600;
 }
 .mapa-confirmar:disabled { opacity: .5; cursor: not-allowed; }
+.mapa-acciones i { margin-right: 4px; }
 
 /* =========================================================
    Composer, progreso y avisos
@@ -1044,6 +1046,9 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 #send:hover:not(:disabled) { background: var(--berry); }
 
 .aviso {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   width: 100%;
   max-width: 900px;
   min-height: 17px;
@@ -1054,6 +1059,8 @@ button:disabled { opacity: .55; cursor: not-allowed; }
   transition: opacity .2s ease;
 }
 .aviso.visible { opacity: 1; }
+.aviso.error { color: var(--danger); }
+.aviso i { flex: 0 0 auto; }
 
 /* =========================================================
    Vista previa del reporte

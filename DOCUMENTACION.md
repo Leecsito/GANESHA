@@ -33,12 +33,12 @@
 | **Modelo fijo del chat** | `qwen2.5:3b` | Único modelo usado por el frontend ciudadano; la API admite otro `model` si se invoca directamente |
 | **Transcripción de voz** | `faster-whisper==1.2.1` + `CTranslate2==4.9.1` + `PyAV==16.1.0` | Transcripción local de notas de voz en CPU; el audio no se persiste |
 | **Carga multipart** | `python-multipart==0.0.20` | Recepción del archivo de audio en `POST /api/adjuntos/audio` |
-| **Frontend** | HTML5 + CSS3 + JavaScript vanilla + Leaflet + Chart.js + html2canvas/jsPDF (exportación del dashboard) | Chat ciudadano, login/geoportal/dashboard administrativo y portal público |
+| **Frontend** | HTML5 + CSS3 + JavaScript vanilla + Leaflet + Font Awesome 7.3.1 + Chart.js + html2canvas/jsPDF (exportación del dashboard) | Chat ciudadano, login/geoportal/dashboard administrativo y portal público |
 | **Base de datos relacional** | PostgreSQL | Persistencia de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados |
 | **Control de versiones** | Git / GitHub | Repositorio `Leecsito/GANESHA` |
 
 > [!NOTE]
-> No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. Cada frontend está separado en componentes con `index.html`, `style.css` y `script.js`; Leaflet, Leaflet.markercluster, Leaflet.heat, Chart.js, html2canvas y jsPDF se cargan por CDN. El acceso a PostgreSQL se realiza con SQL parametrizado directo y la conexión común se centraliza en `comun/db.py`.
+> No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. Cada frontend está separado en componentes con `index.html`, `style.css` y `script.js`; Leaflet, Leaflet.markercluster, Leaflet.heat, Font Awesome 7.3.1, Chart.js, html2canvas y jsPDF se cargan por CDN. El acceso a PostgreSQL se realiza con SQL parametrizado directo y la conexión común se centraliza en `comun/db.py`.
 
 > [!NOTE]
 > **Identidad visual:** las tres apps comparten el isotipo `ganesha.svg` y la paleta `#1D356D`, `#52366F`, `#86396E`, `#C23E73` y `#FFE4F6`. El body usa fondos claros, mientras que los encabezados, botones principales y elementos de énfasis usan los tonos oscuros. Los encabezados tienen una animación de blobs tipo lámpara de lava y el isotipo rota lentamente; el logo se refuerza con una copia difuminada de sí mismo y un scrim lateral para mantener el contraste. Las animaciones se desactivan con `prefers-reduced-motion`. Cada backend sirve el isotipo en `GET /ganesha.svg` para el encabezado y el favicon.
@@ -779,6 +779,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | Botón 🎙️ | Graba una nota de voz; `aria-label`, `aria-pressed` y deshabilitado si falta HTTPS/soporte o si el chat está ocupado |
 | Estado de audio | Punto rojo, contador `00:00 / 01:00`, “Grabando…”, “Transcribiendo…”, Detener y Cancelar |
 | Consentimiento de audio | Modal con el texto aprobado, casilla “He leído y acepto” y botones “Acepto y grabar” / “Cancelar” |
+| Iconos | Font Awesome 7.3.1 desde cdnjs; sin emojis; todo botón de solo icono lleva `aria-label` |
 | Accesibilidad | `aria-live="polite"` en mensajes, avisos y estado de audio; `aria-label` en la barra de progreso, paneles y micrófono |
 
 > [!NOTE]
@@ -1160,7 +1161,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 16. **WebSocket por consulta periódica:** el backend del geoportal consulta la base cada 3 segundos y envía un snapshot cuando cambia la huella de `id/estado/funcionario/historial`. Detecta inserts y cambios de estado, pero no escala como LISTEN/NOTIFY ni como eventos push.
 17. **WebSocket sin autenticación:** `/ws/reportes` no valida sesión; cualquier cliente que conozca la URL puede escuchar los reportes. Es aceptable en local, no en exposición pública.
 18. **Gestión administrativa acotada:** el geoportal permite que el funcionario autenticado tome reportes sin responsable y cambie el estado solo si es el responsable, con transiciones válidas e historial; no crear, editar ni borrar reportes. El login MD5 + `localStorage` sigue siendo de demostración.
-19. **Dependencia de CDN:** chat, geoportal, dashboard y portal público cargan Leaflet/OpenStreetMap; `viewesha` usa Leaflet.markercluster y Chart.js; `admisha` usa Leaflet.heat y Chart.js, y el dashboard carga además html2canvas y jsPDF para exportar PDF/PNG. Sin internet no se ven mapas ni gráficos y la exportación del dashboard no está disponible. El buscador consulta Nominatim desde el navegador (CORS abierto y máximo 1 petición/segundo); si falla, se puede tocar el mapa o usar GPS.
+19. **Dependencia de CDN:** chat, geoportal, dashboard y portal público cargan Leaflet/OpenStreetMap; `ganesha` y las páginas de `admisha` que usan iconos cargan Font Awesome 7.3.1 desde cdnjs; `viewesha` usa Leaflet.markercluster y Chart.js; `admisha` usa Leaflet.heat y Chart.js, y el dashboard carga además html2canvas y jsPDF para exportar PDF/PNG. Sin internet no se ven mapas ni gráficos y la exportación del dashboard no está disponible. El buscador consulta Nominatim desde el navegador (CORS abierto y máximo 1 petición/segundo); si falla, se puede tocar el mapa o usar GPS.
 20. **Geocodificación inversa opcional:** si el usuario marca el mapa pero no escribe una dirección, el backend intenta obtener una etiqueta textual con Nominatim. Si falla, usa `Ubicación GPS (lat, lon)`. El punto del mapa sigue siendo el que eligió el usuario.
 21. **`urgencia_base` es una decisión de negocio:** los 15/24/16 valores asignados son una propuesta inicial. Deben revisarse con el municipio y ajustarse en `subcategorias.urgencia_base` sin tocar el código.
 22. **Consulta pública por código + 4 dígitos:** el código es aleatorio y único, pero los últimos 4 dígitos de la cédula son un segundo factor débil. El límite por IP es en memoria y se reinicia al reiniciar el proceso o al usar varios workers.
