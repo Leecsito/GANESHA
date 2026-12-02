@@ -11,12 +11,12 @@
   <use href="#arcs" fill="#FFE4F6"/>
 
   <!-- Círculos -->
-  <circle cx="512" cy="192" r="128" fill="#C23E73"/>
-  <circle cx="220.87" cy="679.47" r="128" fill="#C23E73"/>
-  <circle cx="803.58" cy="680.65" r="128" fill="#C23E73"/>
+  <circle cx="512" cy="192" r="128" fill="#86396E"/>
+  <circle cx="220.87" cy="679.47" r="128" fill="#86396E"/>
+  <circle cx="803.58" cy="680.65" r="128" fill="#86396E"/>
 
   <!-- Superposiciones -->
-  <use href="#arcs" fill="#86396E" clip-path="url(#cTop)"/>
-  <use href="#arcs" fill="#86396E" clip-path="url(#cLeft)"/>
-  <use href="#arcs" fill="#86396E" clip-path="url(#cRight)"/>
+  <use href="#arcs" fill="#C23E73" clip-path="url(#cTop)"/>
+  <use href="#arcs" fill="#C23E73" clip-path="url(#cLeft)"/>
+  <use href="#arcs" fill="#C23E73" clip-path="url(#cRight)"/>
 </svg>
