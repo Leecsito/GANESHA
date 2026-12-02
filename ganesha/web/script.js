@@ -31,9 +31,8 @@ const previewPanel = document.getElementById("preview-panel");
 const panelOverlay = document.getElementById("panel-overlay");
 const toggleLeftBtn = document.getElementById("toggle-left");
 const toggleRightBtn = document.getElementById("toggle-right");
-const closeHistoryBtn = document.getElementById("close-history");
-const closePreviewBtn = document.getElementById("close-preview");
 const appShell = document.querySelector(".app-shell");
+const headerEl = document.querySelector("header");
 const cuentaArea = document.getElementById("cuenta-area");
 const cuentaDialog = document.getElementById("cuenta-dialog");
 const cuentaForm = document.getElementById("cuenta-form");
@@ -306,6 +305,7 @@ function renderCuentaArea() {
     salir.addEventListener("click", cerrarSesionCuenta);
 
     cuentaArea.append(avatar, nombreEl, salir);
+    ajustarAlturaHeader();
     return;
   }
 
@@ -315,6 +315,7 @@ function renderCuentaArea() {
   abrir.textContent = "Ingresar";
   abrir.addEventListener("click", () => abrirCuenta("login"));
   cuentaArea.appendChild(abrir);
+  ajustarAlturaHeader();
 }
 
 function abrirCuenta(modo, cedula = "") {
@@ -941,6 +942,13 @@ function actualizarBotonesPaneles() {
   }
 }
 
+function ajustarAlturaHeader() {
+  document.documentElement.style.setProperty(
+    "--header-h",
+    `${headerEl.offsetHeight}px`
+  );
+}
+
 function alternarPanel(lado) {
   if (window.matchMedia("(min-width: 981px)").matches) {
     const clase = lado === "left" ? "left-closed" : "right-closed";
@@ -1072,8 +1080,6 @@ newReportBtn.addEventListener("click", () => {
 
 toggleLeftBtn.addEventListener("click", () => alternarPanel("left"));
 toggleRightBtn.addEventListener("click", () => alternarPanel("right"));
-closeHistoryBtn.addEventListener("click", cerrarPaneles);
-closePreviewBtn.addEventListener("click", cerrarPaneles);
 panelOverlay.addEventListener("click", cerrarPaneles);
 
 cuentaCedula.addEventListener("input", () => {
@@ -1141,6 +1147,7 @@ window.addEventListener("resize", () => {
     previewPanel.classList.remove("is-open");
     panelOverlay.hidden = true;
   }
+  ajustarAlturaHeader();
   actualizarBotonesPaneles();
 });
 

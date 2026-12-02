@@ -696,7 +696,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 14. **Mapa:** el ciudadano toca el punto exacto; `datos.latitud` y `datos.longitud` se actualizan.
 15. **Botón 📍:** usa `navigator.geolocation`; si no hay dirección, el backend obtiene una etiqueta con geocodificación inversa.
 16. **Confirmar ubicación:** envía `evento="ubicacion_confirmada"` con el texto “Ya marqué el punto en el mapa.”; el backend lo trata como evento, no como relato.
-17. **Paneles laterales:** los botones del encabezado del chat ocultan o muestran el historial y la vista previa. Por debajo de 980 px se abren como paneles deslizantes.
+17. **Paneles laterales:** dos iconos flotantes en las esquinas del workspace ocultan o muestran el historial y la vista previa. El chat conserva su ancho y posición central; por debajo de 980 px los paneles se abren como laterales deslizantes.
 
 ### C. Detalles de interfaz
 
@@ -1084,7 +1084,12 @@ El chat ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `ganesha/main.py
 
 - Mapa Leaflet/OpenStreetMap por CDN, centrado en Riobamba.
 - Marcadores coloreados por urgencia: alta (rojo), media (ámbar) y baja (verde).
-- Filtros por categoría, subcategoría, urgencia, estado y rango de fechas.
+- Filtros por chips accesibles en lugar de listas desplegables: categoría y subcategoría de selección única; urgencia y estado de selección múltiple. Los valores usados para filtrar son los exactos de la BD (`alta`/`media`/`baja` y `pendiente`/`en atencion`/`cerrada`) y las etiquetas visibles son “Alta”, “Media”, “Baja”, “Pendiente”, “En atención” y “Cerrada”. El chip “Todas”/“Todos” queda activo cuando no hay selección y el filtrado es inmediato.
+- Los chips son `<button>` con `aria-pressed`, foco visible y navegación por teclado. El contador junto a “Filtros” muestra los grupos activos y “Limpiar filtros” se deshabilita cuando no hay ninguno.
+- La subcategoría solo muestra las subcategorías de la categoría elegida, cargadas desde `GET /api/admin/catalogo`; con la categoría en “Todas” el grupo se oculta. No se listan las 55 subcategorías a la vez.
+- Cada chip de urgencia incluye un punto con los colores ya definidos en el proyecto: alta rojo (`--danger`), media ámbar (`--warning`) y baja verde (`--success`).
+- Rango de fechas con Desde/Hasta y chips rápidos “Hoy”, “7 días” y “30 días”. Los `input[type="date"]` usan columnas `minmax(0, 1fr)` y `min-width: 0` para no desbordar el panel.
+- La multiselección de urgencia y estado se resuelve en el cliente sobre el snapshot completo que llega por WebSocket. `GET /api/admin/reportes` conserva sus parámetros de un solo valor; el backend no cambia.
 - Panel “Reportes en vivo” con ciudadano, categoría/subcategoría, urgencia, estado, código público y fecha.
 - Contadores de reportes visibles y nuevos en la sesión.
 - Al abrir un reporte se muestra un panel de detalle con ciudadano, cédula, contactos, ubicación, coordenadas, urgencia, descripción, código público e historial.
