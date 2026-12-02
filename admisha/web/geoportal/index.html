@@ -22,6 +22,8 @@
     <nav class="topnav" aria-label="Navegación principal">
       <a class="nav-item active" href="/geoportal/">Geoportal</a>
       <a class="nav-item" href="/dashboard/">Dashboard</a>
+      <a class="nav-item" href="/gestion/">Gestión</a>
+      <a class="nav-item" href="/ciudadanos/">Ciudadanos</a>
     </nav>
 
     <div class="userbox">
@@ -35,52 +37,73 @@
   </header>
 
   <main class="layout">
-    <aside class="panel filters">
+    <aside id="panel-filtros" class="panel filters" aria-labelledby="filtros-titulo">
+      <button id="cerrar-filtros" class="mobile-panel-close" type="button" aria-label="Cerrar filtros">×</button>
       <div class="panel-heading">
         <div>
-          <h2>Filtros</h2>
+          <div class="filters-heading">
+            <h2 id="filtros-titulo">Filtros</h2>
+            <span id="filtros-activos" class="filters-count is-empty" aria-live="polite" aria-label="0 filtros activos" title="0 filtros activos">0</span>
+          </div>
           <p>Reportes urbanos de Riobamba</p>
         </div>
       </div>
 
-      <label for="filtro-categoria">Categoría</label>
-      <select id="filtro-categoria">
-        <option value="">Todas</option>
-      </select>
-
-      <label for="filtro-subcategoria">Subcategoría</label>
-      <select id="filtro-subcategoria">
-        <option value="">Todas</option>
-      </select>
-
-      <label for="filtro-urgencia">Urgencia</label>
-      <select id="filtro-urgencia">
-        <option value="">Todas</option>
-        <option value="alta">Alta</option>
-        <option value="media">Media</option>
-        <option value="baja">Baja</option>
-      </select>
-
-      <label for="filtro-estado">Estado</label>
-      <select id="filtro-estado">
-        <option value="">Todos</option>
-        <option value="pendiente">Pendiente</option>
-        <option value="en atencion">En atención</option>
-        <option value="cerrada">Cerrada</option>
-      </select>
-
-      <div class="date-row">
-        <div>
-          <label for="fecha-desde">Desde</label>
-          <input id="fecha-desde" type="date">
-        </div>
-        <div>
-          <label for="fecha-hasta">Hasta</label>
-          <input id="fecha-hasta" type="date">
+      <div class="filter-group">
+        <span class="filter-label" id="filtro-categoria-label">Categoría</span>
+        <div id="filtro-categoria" class="chip-group" role="group" aria-labelledby="filtro-categoria-label">
+          <button type="button" class="chip" data-value="" aria-pressed="true">Todas</button>
         </div>
       </div>
 
-      <button id="limpiar" class="secondary" type="button">Limpiar filtros</button>
+      <div class="filter-group" id="grupo-subcategoria" hidden>
+        <span class="filter-label" id="filtro-subcategoria-label">Subcategoría</span>
+        <div id="filtro-subcategoria" class="chip-group" role="group" aria-labelledby="filtro-subcategoria-label">
+          <button type="button" class="chip" data-value="" aria-pressed="true">Todas</button>
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label" id="filtro-urgencia-label">Urgencia</span>
+        <div id="filtro-urgencia" class="chip-group" role="group" aria-labelledby="filtro-urgencia-label">
+          <button type="button" class="chip" data-value="" aria-pressed="true">Todas</button>
+          <button type="button" class="chip" data-value="alta" aria-pressed="false"><i class="chip-dot dot-urgent" aria-hidden="true"></i>Alta</button>
+          <button type="button" class="chip" data-value="media" aria-pressed="false"><i class="chip-dot dot-medium" aria-hidden="true"></i>Media</button>
+          <button type="button" class="chip" data-value="baja" aria-pressed="false"><i class="chip-dot dot-low" aria-hidden="true"></i>Baja</button>
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label" id="filtro-estado-label">Estado</span>
+        <div id="filtro-estado" class="chip-group" role="group" aria-labelledby="filtro-estado-label">
+          <button type="button" class="chip" data-value="" aria-pressed="true">Todos</button>
+          <button type="button" class="chip" data-value="pendiente" aria-pressed="false">Pendiente</button>
+          <button type="button" class="chip" data-value="en atencion" aria-pressed="false">En atención</button>
+          <button type="button" class="chip" data-value="cerrada" aria-pressed="false">Cerrada</button>
+        </div>
+      </div>
+
+      <div class="filter-group filter-dates">
+        <span class="filter-label">Fechas</span>
+        <div id="rangos-fecha" class="chip-group quick-dates" role="group" aria-label="Rangos rápidos de fecha">
+          <button type="button" class="chip" data-rango="siempre" aria-pressed="true" aria-label="Siempre (sin límite de fecha)" title="Sin límite de fecha">Siempre</button>
+          <button type="button" class="chip" data-rango="hoy" aria-pressed="false">Hoy</button>
+          <button type="button" class="chip" data-rango="7" aria-pressed="false">7 días</button>
+          <button type="button" class="chip" data-rango="30" aria-pressed="false">30 días</button>
+        </div>
+        <div class="date-row">
+          <div>
+            <label for="fecha-desde">Desde</label>
+            <input id="fecha-desde" type="date">
+          </div>
+          <div>
+            <label for="fecha-hasta">Hasta</label>
+            <input id="fecha-hasta" type="date">
+          </div>
+        </div>
+      </div>
+
+      <button id="limpiar" class="secondary" type="button" disabled>Limpiar filtros</button>
 
       <div class="system-card">
         <div class="system-title">Estado del sistema</div>
@@ -101,6 +124,14 @@
 
     <section class="map-card" aria-label="Mapa de reportes">
       <div id="map"></div>
+      <button id="toggle-filtros" class="mobile-map-btn mobile-map-btn-left" type="button" aria-controls="panel-filtros" aria-expanded="false" aria-label="Mostrar u ocultar filtros">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+        Filtros
+      </button>
+      <button id="toggle-reportes" class="mobile-map-btn mobile-map-btn-right" type="button" aria-controls="panel-reportes" aria-expanded="false" aria-label="Mostrar u ocultar reportes en vivo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H7l-3 3V5z"/></svg>
+        Reportes
+      </button>
       <div class="map-badge">Riobamba · Ecuador</div>
       <div class="map-legend">
         <span><i class="dot-urgent"></i>Alta</span>
@@ -109,7 +140,8 @@
       </div>
     </section>
 
-    <aside class="panel live-panel">
+    <aside id="panel-reportes" class="panel live-panel">
+      <button id="cerrar-reportes" class="mobile-panel-close" type="button" aria-label="Cerrar reportes en vivo">×</button>
       <div class="live-heading">
         <div>
           <h2>Reportes en vivo</h2>
@@ -122,6 +154,8 @@
       </div>
     </aside>
   </main>
+
+  <div id="mobile-panel-backdrop" class="mobile-panel-backdrop" hidden></div>
 
   <div id="detalle-backdrop" class="detail-backdrop" hidden></div>
   <aside id="detalle" class="detail-panel" aria-label="Detalle del reporte" hidden>

@@ -60,13 +60,16 @@ function iniciar(admin) {
     location.href = "/";
   });
 
-  const catSelect = document.getElementById("filtro-categoria");
-  const subSelect = document.getElementById("filtro-subcategoria");
-  const urgenciaSelect = document.getElementById("filtro-urgencia");
-  const estadoSelect = document.getElementById("filtro-estado");
+  const catGroup = document.getElementById("filtro-categoria");
+  const subGroup = document.getElementById("filtro-subcategoria");
+  const subWrap = document.getElementById("grupo-subcategoria");
+  const urgenciaGroup = document.getElementById("filtro-urgencia");
+  const estadoGroup = document.getElementById("filtro-estado");
+  const rangosGroup = document.getElementById("rangos-fecha");
   const desdeInput = document.getElementById("fecha-desde");
   const hastaInput = document.getElementById("fecha-hasta");
   const limpiarBtn = document.getElementById("limpiar");
+  const filtrosCountEl = document.getElementById("filtros-activos");
   const listaEl = document.getElementById("reportes-list");
   const totalEl = document.getElementById("total");
   const nuevosEl = document.getElementById("nuevos");
@@ -77,6 +80,14 @@ function iniciar(admin) {
   const detalleBody = document.getElementById("detalle-body");
   const detalleTitulo = document.getElementById("detalle-titulo");
   const detalleBackdrop = document.getElementById("detalle-backdrop");
+  const filtrosPanel = document.getElementById("panel-filtros");
+  const reportesPanel = document.getElementById("panel-reportes");
+  const toggleFiltrosBtn = document.getElementById("toggle-filtros");
+  const toggleReportesBtn = document.getElementById("toggle-reportes");
+  const cerrarFiltrosBtn = document.getElementById("cerrar-filtros");
+  const cerrarReportesBtn = document.getElementById("cerrar-reportes");
+  const mobileBackdrop = document.getElementById("mobile-panel-backdrop");
+  const mobileMedia = window.matchMedia("(max-width: 720px)");
 
   // Mapa centrado en Riobamba.
   const map = L.map("map", { zoomControl: true }).setView([-1.6706, -78.6546], 13);
@@ -87,27 +98,34 @@ function iniciar(admin) {
   const markersLayer = L.layerGroup().addTo(map);
   const marcadores = new Map();
 
-  let catalogo = { categorias: [], funcionarios: [] };
+  let catalogo = { categorias: [] };
   let reportes = [];
   const nuevos = new Set();
   let socket = null;
   let reconnectTimer = null;
   let detalleActual = null;
   let detalleCargando = false;
+  let panelMovil = null;
+
+  const filtros = {
+    categoria: "",
+    subcategoria: "",
+    urgencias: new Set(),
+    estados: new Set(),
+    desde: "",
+    hasta: "",
+  };
+  let opcionesCategorias = null;
+  let opcionesSubcategorias = null;
 
   function filtrados() {
-    const categoria = catSelect.value;
-    const subcategoria = subSelect.value;
-    const urgencia = urgenciaSelect.value;
-    const estado = estadoSelect.value;
-    const desde = desdeInput.value;
-    const hasta = hastaInput.value;
+    const { categoria, subcategoria, urgencias, estados, desde, hasta } = filtros;
 
     return reportes.filter((reporte) => {
       if (categoria && reporte.categoria !== categoria) return false;
       if (subcategoria && reporte.subcategoria !== subcategoria) return false;
-      if (urgencia && reporte.urgencia !== urgencia) return false;
-      if (estado && reporte.estado !== estado) return false;
+      if (urgencias.size && !urgencias.has(reporte.urgencia)) return false;
+      if (estados.size && !estados.has(reporte.estado)) return false;
       const fecha = (reporte.creado_en || "").slice(0, 10);
       if (desde && fecha < desde) return false;
       if (hasta && fecha > hasta) return false;
@@ -116,57 +134,210 @@ function iniciar(admin) {
   }
 
   function subcategoriasDisponibles() {
-    const categoria = catSelect.value;
     if (catalogo.categorias.length) {
-      const seleccionadas = catalogo.categorias.filter(
-        (item) => !categoria || item.nombre === categoria
-      );
-      return seleccionadas
+      return catalogo.categorias
+        .filter((item) => item.nombre === filtros.categoria)
         .flatMap((item) => item.subcategorias)
         .sort((a, b) => a.localeCompare(b, "es"));
     }
     return [...new Set(
       reportes
-        .filter((reporte) => !categoria || reporte.categoria === categoria)
+        .filter((reporte) => reporte.categoria === filtros.categoria)
         .map((reporte) => reporte.subcategoria)
         .filter(Boolean)
     )].sort((a, b) => a.localeCompare(b, "es"));
   }
 
-  function cargarSubcategorias() {
-    const anterior = subSelect.value;
-    subSelect.innerHTML = "";
-    subSelect.add(new Option("Todas", ""));
-    subcategoriasDisponibles().forEach((nombre) => {
-      subSelect.add(new Option(nombre, nombre));
-    });
+  function crearChip(etiqueta, valor, activo, alHacerClic, clasePunto = "") {
+    const boton = document.createElement("button");
+    boton.type = "button";
+    boton.className = "chip";
+    boton.dataset.value = valor;
+    boton.setAttribute("aria-pressed", String(activo));
 
-    if ([...subSelect.options].some((opcion) => opcion.value === anterior)) {
-      subSelect.value = anterior;
+    if (clasePunto) {
+      const punto = document.createElement("i");
+      punto.className = "chip-dot " + clasePunto;
+      punto.setAttribute("aria-hidden", "true");
+      boton.appendChild(punto);
+    }
+
+    boton.appendChild(document.createTextNode(etiqueta));
+    boton.addEventListener("click", alHacerClic);
+    return boton;
+  }
+
+  function sincronizarGrupo(grupo, valor) {
+    grupo.querySelectorAll(".chip").forEach((chip) => {
+      chip.setAttribute("aria-pressed", String(chip.dataset.value === valor));
+    });
+  }
+
+  function sincronizarGrupoMultiple(grupo, valores) {
+    grupo.querySelectorAll(".chip").forEach((chip) => {
+      const activo = chip.dataset.value
+        ? valores.has(chip.dataset.value)
+        : valores.size === 0;
+      chip.setAttribute("aria-pressed", String(activo));
+    });
+  }
+
+  function nombresCategorias() {
+    if (catalogo.categorias.length) {
+      return catalogo.categorias.map((item) => item.nombre);
+    }
+    return [...new Set(
+      reportes.map((reporte) => reporte.categoria).filter(Boolean)
+    )].sort((a, b) => a.localeCompare(b, "es"));
+  }
+
+  function renderCategorias() {
+    const nombres = nombresCategorias();
+    const firma = nombres.join("\u0001");
+
+    if (opcionesCategorias === null || firma !== opcionesCategorias.join("\u0001")) {
+      opcionesCategorias = nombres;
+      catGroup.innerHTML = "";
+      catGroup.appendChild(
+        crearChip("Todas", "", filtros.categoria === "", () => seleccionarCategoria(""))
+      );
+      nombres.forEach((nombre) => {
+        catGroup.appendChild(
+          crearChip(nombre, nombre, filtros.categoria === nombre, () => seleccionarCategoria(nombre))
+        );
+      });
+    }
+
+    if (filtros.categoria && !nombres.includes(filtros.categoria)) {
+      filtros.categoria = "";
+      filtros.subcategoria = "";
+      opcionesSubcategorias = null;
+    }
+
+    sincronizarGrupo(catGroup, filtros.categoria);
+    renderSubcategorias();
+  }
+
+  function renderSubcategorias() {
+    subWrap.hidden = !filtros.categoria;
+
+    if (!filtros.categoria) {
+      filtros.subcategoria = "";
+      opcionesSubcategorias = null;
+      sincronizarGrupo(subGroup, "");
+      return;
+    }
+
+    const nombres = subcategoriasDisponibles();
+    const firma = nombres.join("\u0001");
+
+    if (opcionesSubcategorias === null || firma !== opcionesSubcategorias.join("\u0001")) {
+      opcionesSubcategorias = nombres;
+      subGroup.innerHTML = "";
+      subGroup.appendChild(
+        crearChip("Todas", "", filtros.subcategoria === "", () => seleccionarSubcategoria(""))
+      );
+      nombres.forEach((nombre) => {
+        subGroup.appendChild(
+          crearChip(nombre, nombre, filtros.subcategoria === nombre, () => seleccionarSubcategoria(nombre))
+        );
+      });
+    }
+
+    if (filtros.subcategoria && !nombres.includes(filtros.subcategoria)) {
+      filtros.subcategoria = "";
+    }
+
+    sincronizarGrupo(subGroup, filtros.subcategoria);
+  }
+
+  function seleccionarCategoria(nombre) {
+    if (filtros.categoria === nombre) return;
+    filtros.categoria = nombre;
+    filtros.subcategoria = "";
+    opcionesSubcategorias = null;
+    sincronizarGrupo(catGroup, filtros.categoria);
+    renderSubcategorias();
+    actualizarEstadoFiltros();
+    render();
+  }
+
+  function seleccionarSubcategoria(nombre) {
+    if (filtros.subcategoria === nombre) return;
+    filtros.subcategoria = nombre;
+    sincronizarGrupo(subGroup, filtros.subcategoria);
+    actualizarEstadoFiltros();
+    render();
+  }
+
+  function alternarMultiple(conjunto, valor) {
+    if (!valor) {
+      conjunto.clear();
+    } else if (conjunto.has(valor)) {
+      conjunto.delete(valor);
     } else {
-      subSelect.value = "";
+      conjunto.add(valor);
     }
   }
 
-  function cargarFiltros() {
-    const anterior = catSelect.value;
-    const nombres = catalogo.categorias.length
-      ? catalogo.categorias.map((item) => item.nombre)
-      : [...new Set(
-        reportes.map((reporte) => reporte.categoria).filter(Boolean)
-      )].sort((a, b) => a.localeCompare(b, "es"));
+  function fechaISO(fecha) {
+    const anio = fecha.getFullYear();
+    const mes = String(fecha.getMonth() + 1).padStart(2, "0");
+    const dia = String(fecha.getDate()).padStart(2, "0");
+    return `${anio}-${mes}-${dia}`;
+  }
 
-    catSelect.innerHTML = "";
-    catSelect.add(new Option("Todas", ""));
-    nombres.forEach((nombre) => catSelect.add(new Option(nombre, nombre)));
+  function sumarDias(fecha, dias) {
+    return fechaISO(new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate() + dias));
+  }
 
-    if ([...catSelect.options].some((opcion) => opcion.value === anterior)) {
-      catSelect.value = anterior;
-    } else {
-      catSelect.value = "";
-    }
+  function rangoFechaSeleccionado() {
+    if (!filtros.desde && !filtros.hasta) return "siempre";
 
-    cargarSubcategorias();
+    const hoy = new Date();
+    const opciones = {
+      hoy: [fechaISO(hoy), fechaISO(hoy)],
+      7: [sumarDias(hoy, -6), fechaISO(hoy)],
+      30: [sumarDias(hoy, -29), fechaISO(hoy)],
+    };
+
+    return Object.entries(opciones).find(
+      ([, [desde, hasta]]) => filtros.desde === desde && filtros.hasta === hasta
+    )?.[0] || "";
+  }
+
+  function actualizarRangosFecha() {
+    const activo = rangoFechaSeleccionado();
+    rangosGroup.querySelectorAll(".chip").forEach((chip) => {
+      chip.setAttribute("aria-pressed", String(chip.dataset.rango === activo));
+    });
+  }
+
+  function contarFiltrosActivos() {
+    let total = 0;
+    if (filtros.categoria) total += 1;
+    if (filtros.subcategoria) total += 1;
+    if (filtros.urgencias.size) total += 1;
+    if (filtros.estados.size) total += 1;
+    if (filtros.desde || filtros.hasta) total += 1;
+    return total;
+  }
+
+  function actualizarEstadoFiltros() {
+    const activos = contarFiltrosActivos();
+    const etiqueta = activos === 1 ? "1 filtro activo" : `${activos} filtros activos`;
+
+    filtrosCountEl.textContent = String(activos);
+    filtrosCountEl.setAttribute("aria-label", etiqueta);
+    filtrosCountEl.title = etiqueta;
+    filtrosCountEl.classList.toggle("is-empty", activos === 0);
+    limpiarBtn.disabled = activos === 0;
+    actualizarRangosFecha();
+  }
+
+  function actualizarOpcionesFiltros() {
+    renderCategorias();
+    actualizarEstadoFiltros();
   }
 
   async function cargarCatalogo() {
@@ -178,9 +349,8 @@ function iniciar(admin) {
       const data = await respuesta.json();
       catalogo = {
         categorias: Array.isArray(data.categorias) ? data.categorias : [],
-        funcionarios: Array.isArray(data.funcionarios) ? data.funcionarios : [],
       };
-      cargarFiltros();
+      actualizarOpcionesFiltros();
       render();
     } catch {
       // Si el catálogo falla, los filtros se llenan con los reportes del WS.
@@ -188,6 +358,7 @@ function iniciar(admin) {
   }
 
   function abrirReporte(reporte) {
+    cerrarPanelMovil(false);
     const marcador = marcadores.get(reporte.id);
     if (marcador) {
       map.setView(marcador.getLatLng(), 15, { animate: true });
@@ -287,18 +458,93 @@ function iniciar(admin) {
     detalleActual = null;
   }
 
-  function opcionesFuncionarios(seleccionado) {
-    const opciones = ['<option value="">Sin asignar</option>'];
-    catalogo.funcionarios.forEach((funcionario) => {
-      const activo = Number(seleccionado) === Number(funcionario.id) ? " selected" : "";
-      opciones.push(
-        `<option value="${funcionario.id}"${activo}>${esc(funcionario.nombre)}</option>`
-      );
-    });
-    return opciones.join("");
+  function atraparFocoPanel(event) {
+    if (!panelMovil || event.key !== "Tab") return;
+
+    const enfocables = [...panelMovil.panel.querySelectorAll(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )].filter((elemento) => elemento.offsetParent !== null && !elemento.closest("[hidden]"));
+
+    if (!enfocables.length) return;
+
+    const primero = enfocables[0];
+    const ultimo = enfocables[enfocables.length - 1];
+
+    if (event.shiftKey && document.activeElement === primero) {
+      event.preventDefault();
+      ultimo.focus();
+    } else if (!event.shiftKey && document.activeElement === ultimo) {
+      event.preventDefault();
+      primero.focus();
+    }
+  }
+
+  function cerrarPanelMovil(devolverFoco = true) {
+    if (!panelMovil) {
+      mobileBackdrop.hidden = true;
+      document.body.classList.remove("mobile-panel-open");
+      return;
+    }
+
+    const { panel, boton } = panelMovil;
+    panel.classList.remove("is-open");
+    panel.setAttribute("aria-hidden", "true");
+    boton.setAttribute("aria-expanded", "false");
+    mobileBackdrop.hidden = true;
+    document.body.classList.remove("mobile-panel-open");
+    panelMovil = null;
+
+    if (devolverFoco) boton.focus();
+  }
+
+  function abrirPanelMovil(panel, boton) {
+    if (!mobileMedia.matches) return;
+
+    if (panelMovil) cerrarPanelMovil(false);
+
+    panel.classList.add("is-open");
+    panel.removeAttribute("aria-hidden");
+    boton.setAttribute("aria-expanded", "true");
+    mobileBackdrop.hidden = false;
+    document.body.classList.add("mobile-panel-open");
+    panelMovil = { panel, boton };
+
+    const cerrar = panel.querySelector(".mobile-panel-close");
+    if (cerrar) cerrar.focus();
+  }
+
+  function alternarPanelMovil(panel, boton) {
+    if (!mobileMedia.matches) return;
+
+    if (panelMovil?.panel === panel) {
+      cerrarPanelMovil();
+      return;
+    }
+
+    abrirPanelMovil(panel, boton);
+  }
+
+  function ajustarPanelesMoviles() {
+    if (mobileMedia.matches) {
+      if (!panelMovil) {
+        filtrosPanel.setAttribute("aria-hidden", "true");
+        reportesPanel.setAttribute("aria-hidden", "true");
+      }
+      return;
+    }
+
+    cerrarPanelMovil(false);
+    filtrosPanel.removeAttribute("aria-hidden");
+    reportesPanel.removeAttribute("aria-hidden");
+    mobileBackdrop.hidden = true;
+    document.body.classList.remove("mobile-panel-open");
+    toggleFiltrosBtn.setAttribute("aria-expanded", "false");
+    toggleReportesBtn.setAttribute("aria-expanded", "false");
   }
 
   function renderDetalle(reporte) {
+    const asignado = reporte.funcionario_id !== null && reporte.funcionario_id !== undefined;
+    const esMio = asignado && Number(reporte.funcionario_id) === Number(admin.id);
     const siguiente =
       reporte.estado === "pendiente"
         ? "en atencion"
@@ -319,6 +565,26 @@ function iniciar(admin) {
           </li>
         `).join("")
       : '<li class="timeline-empty">Sin cambios de estado registrados.</li>';
+
+    const responsable = esMio
+      ? `<p class="detail-owner">A tu cargo</p>
+         <p class="detail-hint">Solo tú puedes cambiar el estado de este reporte.</p>`
+      : asignado
+        ? `<p class="detail-owner">Asignado a ${esc(reporte.funcionario || "otro funcionario")}</p>
+           <p class="detail-hint">Solo el funcionario responsable puede cambiar el estado.</p>`
+        : `<p class="detail-owner">Sin responsable</p>
+           <p class="detail-hint">${reporte.estado === "cerrada" ? "Reporte cerrado." : "Toma el reporte para atenderlo."}</p>`;
+    const tomarBoton = !asignado && reporte.estado !== "cerrada"
+      ? '<div class="detail-actions"><button id="detalle-tomar" class="primary-btn" type="button">Tomar reporte</button></div>'
+      : "";
+    const estadoAcciones = reporte.estado === "cerrada"
+      ? '<p class="detail-hint">Reporte cerrado. No admite más cambios de estado.</p>'
+      : esMio && siguiente
+        ? `<button id="detalle-estado" class="primary-btn" type="button" data-estado="${siguiente}">${accion}</button>
+           <p class="detail-hint">Flujo válido: pendiente → en atención → cerrada.</p>`
+        : asignado
+          ? '<p class="detail-hint">Solo el funcionario responsable puede cambiar el estado.</p>'
+          : '<p class="detail-hint">Toma el reporte para cambiar su estado.</p>';
 
     detalleTitulo.textContent = `${reporte.subcategoria} · #${reporte.id}`;
     detalleBody.innerHTML = `
@@ -349,21 +615,14 @@ function iniciar(admin) {
       </section>
 
       <section class="detail-section">
-        <h3>Asignación</h3>
-        <div class="detail-actions">
-          <select id="detalle-funcionario" aria-label="Funcionario asignado">
-            ${opcionesFuncionarios(reporte.funcionario_id)}
-          </select>
-          <button id="detalle-asignar" class="primary-btn" type="button">Asignar</button>
-        </div>
+        <h3>Responsable</h3>
+        ${responsable}
+        ${tomarBoton}
       </section>
 
       <section class="detail-section">
         <h3>Estado</h3>
-        ${siguiente
-          ? `<button id="detalle-estado" class="primary-btn" type="button" data-estado="${siguiente}">${accion}</button>
-             <p class="detail-hint">Flujo válido: pendiente → en atención → cerrada.</p>`
-          : `<p class="detail-hint">Reporte cerrado. No admite más cambios de estado.</p>`}
+        ${estadoAcciones}
       </section>
 
       <section class="detail-section">
@@ -372,17 +631,12 @@ function iniciar(admin) {
       </section>
     `;
 
-    const asignarBtn = document.getElementById("detalle-asignar");
-    if (asignarBtn) {
-      asignarBtn.addEventListener("click", () => {
-        const select = document.getElementById("detalle-funcionario");
-        if (!select.value) {
-          window.alert("Selecciona un funcionario para asignar.");
-          return;
-        }
+    const tomarBtn = document.getElementById("detalle-tomar");
+    if (tomarBtn) {
+      tomarBtn.addEventListener("click", () => {
         ejecutarAccion(
           `/api/admin/reportes/${reporte.id}/asignar`,
-          { funcionario_id: Number(select.value) }
+          { funcionario_id: Number(admin.id) }
         );
       });
     }
@@ -426,6 +680,7 @@ function iniciar(admin) {
     detalleBackdrop.hidden = false;
     if (!silencioso) {
       detalleBody.innerHTML = '<p class="empty-state">Cargando detalle...</p>';
+      document.getElementById("detalle-cerrar").focus();
     }
 
     try {
@@ -447,7 +702,11 @@ function iniciar(admin) {
   document.getElementById("detalle-cerrar").addEventListener("click", cerrarDetalle);
   detalleBackdrop.addEventListener("click", cerrarDetalle);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") cerrarDetalle();
+    if (event.key === "Escape") {
+      cerrarDetalle();
+      cerrarPanelMovil();
+    }
+    if (event.key === "Tab") atraparFocoPanel(event);
   });
 
   function actualizarEstado(conectado) {
@@ -483,7 +742,7 @@ function iniciar(admin) {
       if (mensaje.tipo === "inicial") {
         reportes = Array.isArray(mensaje.reportes) ? mensaje.reportes : [];
         nuevos.clear();
-        cargarFiltros();
+        actualizarOpcionesFiltros();
         render();
       } else if (mensaje.tipo === "actualizacion" || mensaje.tipo === "nuevos") {
         const previos = new Set(reportes.map((reporte) => reporte.id));
@@ -497,7 +756,7 @@ function iniciar(admin) {
         reportes.forEach((reporte) => {
           if (!previos.has(reporte.id)) nuevos.add(reporte.id);
         });
-        cargarFiltros();
+        actualizarOpcionesFiltros();
         render();
         if (detalleActual) abrirDetalle(detalleActual, true);
       }
@@ -517,23 +776,90 @@ function iniciar(admin) {
     });
   }
 
-  catSelect.addEventListener("change", () => {
-    cargarSubcategorias();
-    render();
+  urgenciaGroup.querySelectorAll(".chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      alternarMultiple(filtros.urgencias, chip.dataset.value);
+      sincronizarGrupoMultiple(urgenciaGroup, filtros.urgencias);
+      actualizarEstadoFiltros();
+      render();
+    });
   });
-  [subSelect, urgenciaSelect, estadoSelect, desdeInput, hastaInput].forEach((elemento) => {
-    elemento.addEventListener("change", render);
+
+  estadoGroup.querySelectorAll(".chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      alternarMultiple(filtros.estados, chip.dataset.value);
+      sincronizarGrupoMultiple(estadoGroup, filtros.estados);
+      actualizarEstadoFiltros();
+      render();
+    });
   });
+
+  rangosGroup.querySelectorAll(".chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const yaActivo = chip.getAttribute("aria-pressed") === "true";
+      const rango = chip.dataset.rango;
+      if (rango === "siempre" || yaActivo) {
+        filtros.desde = "";
+        filtros.hasta = "";
+      } else {
+        const hoy = new Date();
+        const dias = rango === "hoy" ? 0 : Number(rango) - 1;
+        filtros.desde = sumarDias(hoy, -dias);
+        filtros.hasta = fechaISO(hoy);
+      }
+      desdeInput.value = filtros.desde;
+      hastaInput.value = filtros.hasta;
+      actualizarEstadoFiltros();
+      render();
+    });
+  });
+
+  [desdeInput, hastaInput].forEach((entrada) => {
+    entrada.addEventListener("change", () => {
+      filtros.desde = desdeInput.value;
+      filtros.hasta = hastaInput.value;
+      actualizarEstadoFiltros();
+      render();
+    });
+  });
+
   limpiarBtn.addEventListener("click", () => {
-    catSelect.value = "";
-    subSelect.value = "";
-    urgenciaSelect.value = "";
-    estadoSelect.value = "";
+    filtros.categoria = "";
+    filtros.subcategoria = "";
+    filtros.urgencias.clear();
+    filtros.estados.clear();
+    filtros.desde = "";
+    filtros.hasta = "";
     desdeInput.value = "";
     hastaInput.value = "";
-    cargarSubcategorias();
+    opcionesSubcategorias = null;
+    sincronizarGrupo(catGroup, "");
+    sincronizarGrupoMultiple(urgenciaGroup, filtros.urgencias);
+    sincronizarGrupoMultiple(estadoGroup, filtros.estados);
+    renderSubcategorias();
+    actualizarEstadoFiltros();
     render();
   });
+
+  actualizarEstadoFiltros();
+  renderSubcategorias();
+
+  toggleFiltrosBtn.addEventListener("click", () => {
+    alternarPanelMovil(filtrosPanel, toggleFiltrosBtn);
+  });
+  toggleReportesBtn.addEventListener("click", () => {
+    alternarPanelMovil(reportesPanel, toggleReportesBtn);
+  });
+  cerrarFiltrosBtn.addEventListener("click", () => cerrarPanelMovil());
+  cerrarReportesBtn.addEventListener("click", () => cerrarPanelMovil());
+  mobileBackdrop.addEventListener("click", () => cerrarPanelMovil());
+
+  if (typeof mobileMedia.addEventListener === "function") {
+    mobileMedia.addEventListener("change", ajustarPanelesMoviles);
+  } else {
+    mobileMedia.addListener(ajustarPanelesMoviles);
+  }
+  ajustarPanelesMoviles();
 
   window.addEventListener("beforeunload", () => {
     clearTimeout(reconnectTimer);

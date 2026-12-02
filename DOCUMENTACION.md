@@ -2,7 +2,7 @@
 
 **Tipo:** Aplicación web dividida en tres apps sobre PostgreSQL: chat ciudadano (`ganesha`), geogestor administrativo con dashboard (`admisha`) y portal público de transparencia (`viewesha`)  
 **Backend:** FastAPI (Python), código compartido en `comun/`  
-**Frontend:** HTML, CSS y JavaScript estático organizado por componentes (sin frameworks; Leaflet, Leaflet.markercluster, Leaflet.heat y Chart.js por CDN)  
+**Frontend:** HTML, CSS y JavaScript estático organizado por componentes (sin frameworks; Leaflet, Leaflet.markercluster, Leaflet.heat, Chart.js, html2canvas y jsPDF por CDN)  
 **Motor de IA:** Ollama con modelos locales y salida estructurada JSON  
 **Base de datos:** PostgreSQL (`ganesha`): `categorias`, `subcategorias`, `ciudadanos`, `funcionarios`, `reportes` e `historial_estados`  
 **Entorno de ejecución:** Python 3.10+ (Windows / Linux)  
@@ -31,12 +31,12 @@
 | **Configuración** | `python-dotenv` | Carga de variables de entorno desde `.env` |
 | **Motor de IA** | Ollama (`/api/chat`) | Extracción de datos y generación de respuestas conversacionales |
 | **Modelo fijo del chat** | `qwen2.5:3b` | Único modelo usado por el frontend ciudadano; la API admite otro `model` si se invoca directamente |
-| **Frontend** | HTML5 + CSS3 + JavaScript vanilla + Leaflet + Chart.js | Chat ciudadano, login/geoportal/dashboard administrativo y portal público |
+| **Frontend** | HTML5 + CSS3 + JavaScript vanilla + Leaflet + Chart.js + html2canvas/jsPDF (exportación del dashboard) | Chat ciudadano, login/geoportal/dashboard administrativo y portal público |
 | **Base de datos relacional** | PostgreSQL | Persistencia de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados |
 | **Control de versiones** | Git / GitHub | Repositorio `Leecsito/GANESHA` |
 
 > [!NOTE]
-> No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. Cada frontend está separado en componentes con `index.html`, `style.css` y `script.js`; Leaflet, Leaflet.markercluster, Leaflet.heat y Chart.js se cargan por CDN. El acceso a PostgreSQL se realiza con SQL parametrizado directo y la conexión común se centraliza en `comun/db.py`.
+> No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. Cada frontend está separado en componentes con `index.html`, `style.css` y `script.js`; Leaflet, Leaflet.markercluster, Leaflet.heat, Chart.js, html2canvas y jsPDF se cargan por CDN. El acceso a PostgreSQL se realiza con SQL parametrizado directo y la conexión común se centraliza en `comun/db.py`.
 
 > [!NOTE]
 > **Identidad visual:** las tres apps comparten el isotipo `ganesha.svg` y la paleta `#1D356D`, `#52366F`, `#86396E`, `#C23E73` y `#FFE4F6`. El body usa fondos claros, mientras que los encabezados, botones principales y elementos de énfasis usan los tonos oscuros. Los encabezados tienen una animación de blobs tipo lámpara de lava y el isotipo rota lentamente; el logo se refuerza con una copia difuminada de sí mismo y un scrim lateral para mantener el contraste. Las animaciones se desactivan con `prefers-reduced-motion`. Cada backend sirve el isotipo en `GET /ganesha.svg` para el encabezado y el favicon.
@@ -62,12 +62,14 @@ GANESHA/
 │   ├── __init__.py
 │   ├── admin.py
 │   ├── ganesha.svg          # Isotipo oficial
-│   └── web/                 # login, geoportal/, dashboard/
+│   └── web/                 # login, geoportal/, dashboard/, gestion/, ciudadanos/
 │       ├── index.html
 │       ├── style.css
 │       ├── script.js
 │       ├── geoportal/
-│       └── dashboard/
+│       ├── dashboard/
+│       ├── gestion/
+│       └── ciudadanos/
 │
 ├── viewesha/                # App 3: portal público (puerto 8002)
 │   ├── __init__.py
@@ -109,7 +111,7 @@ GANESHA/
 | `admisha/admin.py` | Login, API de gestión, dashboard y WebSocket | Sí |
 | `viewesha/viewesha.py` | Backend de solo lectura del portal público | Sí |
 | `ganesha/web/` | Componente del chat ciudadano | Sí |
-| `admisha/web/` | Login, geoportal y dashboard administrativos | Sí |
+| `admisha/web/` | Login, geoportal, dashboard, gestión y ciudadanos | Sí |
 | `viewesha/web/` | Portal público y consulta "Mi reporte" | Sí |
 | `db/` | Esquema, migraciones y seed de prueba | Sí |
 | `tests/` | Pruebas `unittest` y validación de 21 casos | Sí |
@@ -758,7 +760,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | PostgreSQL | 13 o superior, con una base de datos llamada `ganesha` |
 | Ollama | 0.5 o superior, instalado y en ejecución en `http://127.0.0.1:11434` |
 | Modelo | `qwen2.5:3b` descargado (**obligatorio**); el frontend no ofrece otros modelos |
-| Internet | Necesario para cargar los mapas y gráficos (Leaflet/OpenStreetMap, markercluster, heat y Chart.js) del chat, geoportal, dashboard y portal público; la geocodificación inversa es opcional |
+| Internet | Necesario para cargar los mapas y gráficos (Leaflet/OpenStreetMap, markercluster, heat, Chart.js y, en el dashboard, html2canvas/jsPDF para exportar) del chat, geoportal, dashboard y portal público; la geocodificación inversa es opcional |
 
 ### B. Preparación del entorno
 
@@ -1039,7 +1041,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 16. **WebSocket por consulta periódica:** el backend del geoportal consulta la base cada 3 segundos y envía un snapshot cuando cambia la huella de `id/estado/funcionario/historial`. Detecta inserts y cambios de estado, pero no escala como LISTEN/NOTIFY ni como eventos push.
 17. **WebSocket sin autenticación:** `/ws/reportes` no valida sesión; cualquier cliente que conozca la URL puede escuchar los reportes. Es aceptable en local, no en exposición pública.
 18. **Gestión administrativa acotada:** el geoportal permite que el funcionario autenticado tome reportes sin responsable y cambie el estado solo si es el responsable, con transiciones válidas e historial; no crear, editar ni borrar reportes. El login MD5 + `localStorage` sigue siendo de demostración.
-19. **Dependencia de CDN:** chat, geoportal, dashboard y portal público cargan Leaflet/OpenStreetMap; `viewesha` usa Leaflet.markercluster y Chart.js; `admisha` usa Leaflet.heat y Chart.js. Sin internet no se ven mapas ni gráficos. El buscador consulta Nominatim desde el navegador (CORS abierto y máximo 1 petición/segundo); si falla, se puede tocar el mapa o usar GPS.
+19. **Dependencia de CDN:** chat, geoportal, dashboard y portal público cargan Leaflet/OpenStreetMap; `viewesha` usa Leaflet.markercluster y Chart.js; `admisha` usa Leaflet.heat y Chart.js, y el dashboard carga además html2canvas y jsPDF para exportar PDF/PNG. Sin internet no se ven mapas ni gráficos y la exportación del dashboard no está disponible. El buscador consulta Nominatim desde el navegador (CORS abierto y máximo 1 petición/segundo); si falla, se puede tocar el mapa o usar GPS.
 20. **Geocodificación inversa opcional:** si el usuario marca el mapa pero no escribe una dirección, el backend intenta obtener una etiqueta textual con Nominatim. Si falla, usa `Ubicación GPS (lat, lon)`. El punto del mapa sigue siendo el que eligió el usuario.
 21. **`urgencia_base` es una decisión de negocio:** los 15/24/16 valores asignados son una propuesta inicial. Deben revisarse con el municipio y ajustarse en `subcategorias.urgencia_base` sin tocar el código.
 22. **Consulta pública por código + 4 dígitos:** el código es aleatorio y único, pero los últimos 4 dígitos de la cédula son un segundo factor débil. El límite por IP es en memoria y se reinicia al reiniciar el proceso o al usar varios workers.
@@ -1057,6 +1059,8 @@ curl -X POST http://127.0.0.1:8000/chat \
 | Login administrativo | `admisha/web/index.html`, `style.css`, `script.js` | `http://localhost:8001/` |
 | Geoportal | `admisha/web/geoportal/` | `http://localhost:8001/geoportal/` |
 | Dashboard | `admisha/web/dashboard/` | `http://localhost:8001/dashboard/` |
+| Gestión de reportes | `admisha/web/gestion/` | `http://localhost:8001/gestion/` |
+| Ciudadanos | `admisha/web/ciudadanos/` | `http://localhost:8001/ciudadanos/` |
 | Backend administrativo | `admisha/admin.py` | `http://localhost:8001` |
 
 El chat ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `ganesha/main.py`; el panel administrativo en el 8001 con `admisha/admin.py`; el portal público en el 8002 con `viewesha/viewesha.py`.
@@ -1067,7 +1071,7 @@ El chat ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `ganesha/main.py
 - Consulta `funcionarios` y compara `password_hash = md5(password)`.
 - Devuelve `{ ok: true, funcionario: { id, nombre, correo } }`.
 - El navegador guarda el funcionario en `localStorage` (`ganesha_admin`) y redirige a `/geoportal/`.
-- La protección de `/geoportal/` y `/dashboard/` es del lado del cliente. Es una autenticación de demostración; no usar MD5 ni este esquema de sesión en producción.
+- La protección de `/geoportal/`, `/dashboard/`, `/gestion/` y `/ciudadanos/` es del lado del cliente. Es una autenticación de demostración; no usar MD5 ni este esquema de sesión en producción.
 - Los endpoints de `/api/admin/*` exigen el header `X-Funcionario-Id` y verifican que el funcionario exista. No hay token firmado: el header es falsificable.
 - Credenciales de prueba: `maria.guaman@prueba.test` / `prueba123`.
 
@@ -1095,16 +1099,24 @@ El chat ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `ganesha/main.py
 - Al abrir un reporte se muestra un panel de detalle con ciudadano, cédula, contactos, ubicación, coordenadas, urgencia, descripción, código público e historial.
 - El detalle muestra el responsable del reporte. Si está sin asignar, el funcionario autenticado puede pulsar “Tomar reporte” para autoasignárselo; no existe un selector para asignarlo a terceros. Si ya pertenece a otro funcionario, el detalle es de solo lectura.
 - El estado se cambia solo con el flujo `pendiente → en atencion → cerrada` y solo si el reporte pertenece al funcionario autenticado; cada cambio inserta una fila en `historial_estados`.
-- Navegación compartida entre login, geoportal y dashboard.
+- Navegación compartida entre geoportal, dashboard, gestión y ciudadanos.
+- En móvil (≤720 px) solo se muestra el mapa, que ocupa el alto disponible. Los botones “Filtros” (izquierda) y “Reportes” (derecha) abren los paneles laterales como cajones deslizantes; se cierran con la ×, con Escape o tocando el fondo. El foco queda atrapado dentro del cajón abierto y vuelve al botón correspondiente al cerrar.
 - El mapa y los tiles requieren conexión a Internet para Leaflet/OpenStreetMap.
 
 ### E. Dashboard
 
-- Ruta `/dashboard/`; usa Chart.js, Leaflet y Leaflet.heat por CDN.
-- KPIs: total, pendientes, en atención, cerradas, alta urgencia abiertas, tiempo promedio de resolución y porcentaje de resolución.
-- Gráficos: reportes por categoría (barras horizontales), por estado (dona), por urgencia (barras), evolución diaria (línea) y carga por funcionario (barras apiladas abiertos/cerrados).
-- Mapa de calor con puntos coloreados por urgencia.
-- Filtros compartidos con el geoportal y estados vacíos “Sin datos para este filtro”.
+- Ruta `/dashboard/`; archivos `admisha/web/dashboard/index.html`, `style.css` y `script.js`. Usa Chart.js, Leaflet, Leaflet.heat, html2canvas y jsPDF por CDN.
+- Diseño de analítica: cabecera de página con el botón “Exportar reporte”; seis KPIs a ancho completo; debajo, filtros en columna izquierda y mapa de calor a la derecha; al final, tres columnas con gráficos, resumen ejecutivo, zonas/ciudadanos y urgencia.
+- KPIs calculados sobre el filtro activo: Total analizado, Pendientes, Alta urgencia (urgencia `alta` y estado distinto de `cerrada`), En atención, Cerradas y Ciudadanos activos (ciudadanos distintos con reportes en el filtro).
+- Filtros: búsqueda por código, ciudadano, ubicación o subcategoría; fechas Desde/Hasta; rango de hora 00:00–24:00 con slider doble sobre `creado_en`; categoría por chips desde `GET /api/admin/catalogo`; urgencia (Todas, Alta, Media, Baja); estado (Todos, Pendiente, En atención, Cerrada); select de ciudadano emisor; contador “N reportes” y botón “Limpiar todo”. El filtrado se resuelve en el cliente sobre el array `reportes` de `GET /api/admin/dashboard`, de modo que KPIs, mapa, gráficos, rankings y tabla responden a la vez.
+- Mapa: solo `L.heatLayer`, sin marcadores ni círculos. Intensidad ponderada por urgencia (alta 1, media 0.6, baja 0.3). Título “Mapa de calor de incidencias”, subtítulo “N reportes georreferenciados” y botón “Centrar mapa” que encuadra Riobamba. Los tiles usan `crossOrigin: true` para que la captura de exportación no quede vacía.
+- Gráficos: tendencia diaria (línea con días sin reportes en cero), distribución por hora 0–23 con etiqueta “Pico: HH:00 (N reportes)”, composición por categoría (dona con leyenda), embudo acumulado pendiente → en atención → cerrada y distribución por urgencia (barras).
+- Resumen ejecutivo: porcentaje de georreferenciados, tasa de cierre, promedio diario y tabla con los últimos 8 casos (fecha, categoría, ciudadano, estado).
+- Zonas con mayor concentración: top 5 agrupando `latitud`/`longitud` redondeadas a 3 decimales y mostrando la ubicación más frecuente del grupo. Ciudadanos con más reportes: top 5.
+- La hora se deriva de `creado_en` en el backend y se mantiene entre 00 y 23; no se usa `new Date()` para la hora del reporte, evitando el desfase de zona horaria. Las fechas de generación y el nombre del archivo usan `America/Guayaquil`.
+- Estados vacíos “Sin datos para este filtro” en gráficos, mapa, tabla y rankings.
+- Exportación: botón “Exportar reporte” con opciones PDF e Imagen. Genera dos páginas A4 horizontales con html2canvas y jsPDF: página 1 con encabezado Ganesha, fecha de generación, filtros aplicados, KPIs y mapa de calor; página 2 con todos los gráficos, resumen ejecutivo, zonas y ciudadanos. El PDF se llama `dashboard_ganesha_AAAA-MM-DD.pdf`; la opción Imagen descarga `dashboard_p1.png` y `dashboard_p2.png`. Durante la captura se ocultan filtros y botones, se espera la carga de tiles y se usan gráficos temporales sin animación.
+- Responsive: por debajo de 980 px las columnas de filtros/mapa y los gráficos se apilan; los KPIs pasan a tres, dos y una columna según el ancho. Todos los datos del usuario se pintan con `textContent`.
 
 ### F. Endpoints del admin
 
@@ -1114,18 +1126,54 @@ Todos los endpoints `/api/admin/*` requieren `X-Funcionario-Id` de un funcionari
 |--------|------|-------------|
 | POST | `/api/login` | Valida funcionario y devuelve sus datos |
 | GET | `/api/admin/catalogo` | Categorías y subcategorías para filtros; funcionarios disponibles |
+| GET | `/api/admin/ciudadanos` | Lista de solo lectura de ciudadanos con conteo de reportes y si tienen cuenta |
 | GET | `/api/admin/reportes` | Lista paginada con filtros de categoría, subcategoría, urgencia, estado y fechas |
 | GET | `/api/admin/reportes/{id}` | Detalle completo con ciudadano e historial |
 | POST | `/api/admin/reportes/{id}/asignar` | Autoasigna el reporte al funcionario autenticado; rechaza terceros y reportes ya tomados |
 | POST | `/api/admin/reportes/{id}/estado` | Cambia el estado con transiciones válidas e inserta historial; exige que el reporte pertenezca al funcionario autenticado |
-| GET | `/api/admin/dashboard` | KPIs, gráficos, carga por funcionario y puntos del mapa |
+| GET | `/api/admin/dashboard` | KPIs, agregados, carga por funcionario, puntos del mapa y array `reportes` con detalle mínimo (código, ciudadano, categoría, subcategoría, ubicación, lat/lon, urgencia, estado, fecha y hora) para los filtros del cliente |
 | GET | `/ganesha.svg` | Isotipo oficial para las páginas administrativas |
 | WebSocket | `/ws/reportes` | Snapshot inicial y actualizaciones de reportes/estados |
-| GET | `/`, `/geoportal/`, `/dashboard/` | Archivos estáticos de `admisha/web/` |
+| GET | `/`, `/geoportal/`, `/dashboard/`, `/gestion/`, `/ciudadanos/` | Archivos estáticos de `admisha/web/` |
 
 La toma de reportes es una autoasignación: `/asignar` solo acepta el `funcionario_id` del usuario autenticado y rechaza reportes cerrados o ya asignados a otra persona. `/estado` exige que el reporte pertenezca a ese mismo funcionario antes de aplicar la transición.
 
 El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `categorias` y `funcionarios`, y comparte la misma base `ganesha` del chat y del portal público.
+
+### G. Gestión de reportes
+
+- Ruta `/gestion/`; archivos `admisha/web/gestion/index.html`, `style.css` y `script.js`. Reutiliza `../geoportal/style.css` para el encabezado, los chips, los badges y los botones, igual que el dashboard.
+- Es una vista nueva de cola operativa: tomar el reporte, contactar al ciudadano, resolverlo y cerrarlo. No modifica el geoportal ni el dashboard; solo agrega el enlace “Gestión” a la navegación compartida.
+- Requiere la sesión de `localStorage` (`ganesha_admin`); si no existe, redirige al login. Todas las peticiones usan el header `X-Funcionario-Id`.
+- KPIs globales, calculados sobre el snapshot completo y no sobre los filtros:
+  - **Críticas:** `urgencia = 'alta'` y estado distinto de `cerrada`.
+  - **Última hora:** `creado_en` dentro de los últimos 60 minutos.
+  - **Geolocalizadas:** reportes con `latitud` y `longitud`.
+  - **Total recibido:** total del snapshot.
+- Columna izquierda “Filtros” con reinicio inmediato: categoría por chips (Todas y las categorías de `GET /api/admin/catalogo`); urgencia por chips (Todas, Alta, Media, Baja); estado por chips (Todos, Pendiente, En atención, Cerrada); y rango de fechas con chips (Siempre, Hoy, 7 días, 30 días) más Desde/Hasta. La búsqueda por nombre, cédula, código de seguimiento o subcategoría y el botón “Solo míos” —que compara `funcionario_id` con el funcionario autenticado— están en la cabecera de la cola para dejar espacio a los filtros.
+- Columna central “Cola de reportes”: contador de visibles, orden por “Más recientes”, “Mayor urgencia” o “Más antiguos”, y tarjetas con código, categoría/subcategoría, urgencia, estado, ubicación, fecha y funcionario asignado. Sin resultados muestra “Esperando reportes”; si los filtros ocultan todo, muestra “No hay reportes que coincidan con los filtros.”.
+- Actualización en vivo por `/ws/reportes` con reconexión automática cada 3 segundos y la misma lógica del geoportal. Si el reporte seleccionado cambia, se vuelve a consultar su detalle.
+- Columna derecha “Detalle operativo”: sin selección muestra el mensaje “Selecciona un reporte para ver datos del ciudadano, contacto, ubicación y acciones de atención”. Con selección consulta `GET /api/admin/reportes/{id}` y muestra ciudadano, cédula, teléfono (`tel:`), correo (`mailto:`), ubicación, descripción, código, acciones e historial. El mini mapa Leaflet permanece visible centrado en Riobamba y marca el punto del reporte cuando existe.
+- Acciones:
+  - `pendiente` sin asignar → “Tomar reporte”: `POST /asignar` y luego `POST /estado` con `en atencion`. Si la asignación funciona pero el cambio de estado falla, se muestra el error y queda disponible “Iniciar atención” para reintentar solo el estado, sin volver a asignar.
+  - `pendiente` ya asignado al funcionario autenticado → “Iniciar atención” directamente.
+  - `en atencion` asignado al funcionario autenticado → “Marcar como cerrado”, con confirmación previa.
+  - `cerrada` → solo historial y el aviso de que no admite más cambios.
+  - Los reportes asignados a otro funcionario son de solo lectura, igual que en el geoportal.
+- Tras cada acción se actualizan el detalle y la cola con la respuesta del backend; el WebSocket termina de sincronizar el resto. Todos los datos del usuario se pintan con `textContent` y nodos del DOM, no con `innerHTML`.
+- Los errores de carga del detalle o de las acciones se muestran dentro del panel, sin recargar la página. Si el reporte seleccionado desaparece del snapshot, el panel vuelve a “Sin selección”.
+- Responsive: por debajo de 980 px las columnas se apilan y los KPIs pasan a dos columnas; por debajo de 620 px, a una columna.
+
+### H. Ciudadanos
+
+- Ruta `/ciudadanos/`; archivos `admisha/web/ciudadanos/index.html`, `style.css` y `script.js`. Reutiliza `../geoportal/style.css` y comparte el encabezado y la navegación de gestión.
+- Es una vista **de solo lectura**: no crea, edita ni borra ciudadanos. Requiere la sesión de `localStorage` (`ganesha_admin`); si no existe, redirige a `/`. Todas las peticiones usan el header `X-Funcionario-Id`.
+- `GET /api/admin/ciudadanos` devuelve `{ total, ciudadanos }`. Cada fila incluye `id`, `nombre`, `cedula`, `telefono`, `correo`, `creado_en` (`YYYY-MM-DD HH24:MI`), `tiene_cuenta` (`password_hash IS NOT NULL`) y `total_reportes` (conteo de `reportes`). Nunca se devuelve `password_hash`; el orden es `creado_en DESC`.
+- Encabezado con la etiqueta “ADMINISTRACIÓN”, el título “Ciudadanos”, el subtítulo “Ciudadanos registrados desde el chat.” y una tarjeta con el total de registros.
+- Barra con buscador en el cliente por nombre, cédula o teléfono, y botón “Recargar”. La tabla muestra Ciudadano, Cédula, Teléfono, Correo, Reportes, Cuenta (Sí/No) y Registrado (dd/mm/aaaa).
+- Estados: “Cargando ciudadanos...”, “No hay ciudadanos registrados” y “Sin resultados para la búsqueda”; los errores de carga se muestran en el mismo espacio con el texto devuelto por el backend.
+- Todos los datos se pintan con `textContent` y nodos del DOM, no con `innerHTML`. Por debajo de 980 px la tabla tiene scroll horizontal.
+- No modifica el esquema: usa las columnas existentes de `ciudadanos` y `reportes`. No existen “género” ni “fecha de nacimiento”.
 
 ---
 

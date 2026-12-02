@@ -1,0 +1,367 @@
+/* Ciudadanos: listado de solo lectura de las personas registradas desde el chat. */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.ciudadanos-body {
+  height: auto;
+  min-height: 100%;
+  overflow-y: auto;
+}
+
+.ciudadanos-main {
+  flex: 1;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 20px 20px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ciudadanos-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.ciudadanos-heading {
+  min-width: 0;
+}
+
+.ciudadanos-eyebrow {
+  margin: 0 0 6px;
+  color: var(--magenta);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+}
+
+.ciudadanos-heading h1 {
+  margin: 0;
+  color: var(--navy);
+  font-size: 32px;
+  line-height: 1.1;
+  letter-spacing: -1.2px;
+}
+
+.ciudadanos-subtitle {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.total-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 225px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.total-icon {
+  flex: 0 0 auto;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--navy);
+  color: #fff;
+}
+
+.total-icon svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.total-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.total-copy span {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.total-copy strong {
+  color: var(--navy);
+  font-size: 30px;
+  line-height: 1;
+  letter-spacing: -1px;
+}
+
+.ciudadanos-panel {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.ciudadanos-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.ciudadanos-search {
+  position: relative;
+  flex: 1 1 340px;
+  max-width: 520px;
+}
+
+.ciudadanos-search > svg {
+  position: absolute;
+  top: 50%;
+  left: 11px;
+  width: 16px;
+  height: 16px;
+  transform: translateY(-50%);
+  fill: none;
+  stroke: #9B86A4;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.ciudadanos-search input {
+  width: 100%;
+  padding: 10px 12px 10px 34px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #FFF8FC;
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.ciudadanos-search input:focus {
+  border-color: var(--magenta);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(194, 62, 115, 0.12);
+}
+
+.reload-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #FFF8FC;
+  color: var(--navy);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, opacity .15s;
+}
+
+.reload-btn:hover {
+  border-color: #D9B8CD;
+  background: #FFF0F8;
+}
+
+.reload-btn:disabled {
+  opacity: .55;
+  cursor: wait;
+}
+
+.reload-btn svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tabla-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  min-width: 900px;
+  border-collapse: collapse;
+}
+
+th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #FFF8FC;
+  color: #7B6785;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.55px;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+td {
+  padding: 12px;
+  border-bottom: 1px solid #F5E5F0;
+  color: #3A2A44;
+  font-size: 12.5px;
+  line-height: 1.45;
+  vertical-align: middle;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+tbody tr:hover {
+  background: #FFF8FC;
+}
+
+.ciudadano-nombre {
+  color: var(--navy);
+  font-weight: 700;
+}
+
+.mono {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.15px;
+}
+
+.reportes-total {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #F1E8F8;
+  color: var(--plum);
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.cuenta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 750;
+}
+
+.cuenta-pill.si {
+  color: #0F6B4F;
+  background: #E7F7F0;
+}
+
+.cuenta-pill.no {
+  color: #6E5A78;
+  background: #F5EDF6;
+}
+
+.estado-ciudadanos {
+  padding: 38px 16px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+  text-align: center;
+}
+
+.estado-ciudadanos.is-error {
+  color: var(--danger);
+}
+
+table[hidden],
+.estado-ciudadanos[hidden] {
+  display: none !important;
+}
+
+.ciudadanos-search input:focus-visible,
+.reload-btn:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: 2px;
+}
+
+@media (max-width: 980px) {
+  .ciudadanos-main {
+    padding: 16px;
+  }
+
+  .ciudadanos-head {
+    align-items: stretch;
+  }
+
+  .total-card {
+    width: 100%;
+  }
+
+  .tabla-wrap {
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 620px) {
+  .ciudadanos-main {
+    padding: 12px;
+  }
+
+  .ciudadanos-heading h1 {
+    font-size: 26px;
+  }
+
+  .ciudadanos-panel {
+    padding: 12px;
+  }
+
+  .ciudadanos-toolbar {
+    align-items: stretch;
+  }
+
+  .ciudadanos-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .reload-btn {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reload-btn {
+    transition: none;
+  }
+}

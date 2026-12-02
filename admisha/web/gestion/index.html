@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GANESHA · Gestión de reportes</title>
+  <link rel="icon" type="image/svg+xml" href="/ganesha.svg">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="../geoportal/style.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="gestion-body">
+  <header class="topbar">
+    <div class="lava" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="brand">
+      <img class="brand-logo" src="/ganesha.svg" alt="" aria-hidden="true">
+      <div class="brand-text">
+        <strong>GANESHA</strong>
+        <span>Gestión de reportes</span>
+      </div>
+    </div>
+
+    <nav class="topnav" aria-label="Navegación principal">
+      <a class="nav-item" href="/geoportal/">Geoportal</a>
+      <a class="nav-item" href="/dashboard/">Dashboard</a>
+      <a class="nav-item active" href="/gestion/" aria-current="page">Gestión</a>
+      <a class="nav-item" href="/ciudadanos/">Ciudadanos</a>
+    </nav>
+
+    <div class="userbox">
+      <div class="avatar" id="avatar">A</div>
+      <div class="user-info">
+        <strong id="user-name">Funcionario</strong>
+        <span>Administrador</span>
+      </div>
+      <button id="logout" class="logout" type="button">Salir</button>
+    </div>
+  </header>
+
+  <main class="gestion-main">
+    <section class="kpi-row" aria-label="Indicadores de reportes">
+      <article class="kpi-tile kpi-criticas">
+        <span class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 4 2.8 20h18.4L12 4Z"/><path d="M12 10v4"/><path d="M12 17h.01"/></svg>
+        </span>
+        <div class="kpi-copy">
+          <span>Críticas</span>
+          <strong id="kpi-criticas">0</strong>
+        </div>
+      </article>
+
+      <article class="kpi-tile kpi-ultima-hora">
+        <span class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+        </span>
+        <div class="kpi-copy">
+          <span>Última hora</span>
+          <strong id="kpi-ultima-hora">0</strong>
+        </div>
+      </article>
+
+      <article class="kpi-tile kpi-geolocalizadas">
+        <span class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 21s7-5.3 7-11a7 7 0 1 0-14 0c0 5.7 7 11 7 11Z"/><circle cx="12" cy="10" r="2.4"/></svg>
+        </span>
+        <div class="kpi-copy">
+          <span>Geolocalizadas</span>
+          <strong id="kpi-geolocalizadas">0</strong>
+        </div>
+      </article>
+
+      <article class="kpi-tile kpi-total">
+        <span class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>
+        </span>
+        <div class="kpi-copy">
+          <span>Total recibido</span>
+          <strong id="kpi-total">0</strong>
+        </div>
+      </article>
+    </section>
+
+    <div class="gestion-grid">
+      <aside class="panel filters gestion-filters" aria-labelledby="filtros-titulo">
+        <div class="gestion-filters-head">
+          <h2 id="filtros-titulo">Filtros</h2>
+          <button id="reiniciar" class="filters-reset" type="button" aria-label="Reiniciar filtros" title="Reiniciar filtros">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+          </button>
+        </div>
+
+        <div class="gestion-filters-body">
+          <div class="filter-group">
+            <span class="filter-label" id="filtro-categoria-label">Categoría</span>
+            <div id="filtro-categoria" class="chip-group chips-categoria" role="group" aria-labelledby="filtro-categoria-label">
+              <button type="button" class="chip" data-value="" aria-pressed="true">Todas</button>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <span class="filter-label" id="filtro-urgencia-label">Urgencia</span>
+            <div id="filtro-prioridad" class="chip-group chips-priority" role="group" aria-labelledby="filtro-urgencia-label">
+              <button type="button" class="chip" data-value="" aria-pressed="true">Todas</button>
+              <button type="button" class="chip" data-value="alta" aria-pressed="false"><i class="chip-dot dot-urgent" aria-hidden="true"></i>Alta</button>
+              <button type="button" class="chip" data-value="media" aria-pressed="false"><i class="chip-dot dot-medium" aria-hidden="true"></i>Media</button>
+              <button type="button" class="chip" data-value="baja" aria-pressed="false"><i class="chip-dot dot-low" aria-hidden="true"></i>Baja</button>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <span class="filter-label" id="filtro-estado-label">Estado</span>
+            <div id="filtro-estado" class="chip-group chips-estado" role="group" aria-labelledby="filtro-estado-label">
+              <button type="button" class="chip" data-value="" aria-pressed="true">Todos</button>
+              <button type="button" class="chip" data-value="pendiente" aria-pressed="false">Pendiente</button>
+              <button type="button" class="chip" data-value="en atencion" aria-pressed="false">En atención</button>
+              <button type="button" class="chip" data-value="cerrada" aria-pressed="false">Cerrada</button>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <span class="filter-label" id="filtro-fechas-label">Fechas</span>
+            <div id="rangos-fecha" class="chip-group chips-rangos" role="group" aria-labelledby="filtro-fechas-label">
+              <button type="button" class="chip" data-rango="siempre" aria-pressed="true">Siempre</button>
+              <button type="button" class="chip" data-rango="hoy" aria-pressed="false">Hoy</button>
+              <button type="button" class="chip" data-rango="7" aria-pressed="false">7 días</button>
+              <button type="button" class="chip" data-rango="30" aria-pressed="false">30 días</button>
+            </div>
+            <div class="date-range">
+              <label class="date-field"><span>Desde</span><input id="fecha-desde" type="date"></label>
+              <label class="date-field"><span>Hasta</span><input id="fecha-hasta" type="date"></label>
+            </div>
+          </div>
+
+        </div>
+      </aside>
+
+      <section class="panel queue-panel" aria-labelledby="cola-titulo">
+        <div class="queue-head">
+          <div class="queue-heading">
+            <h2 id="cola-titulo">Cola de reportes</h2>
+            <p id="cola-contador" class="queue-count" aria-live="polite">0 reportes visibles</p>
+          </div>
+          <div class="queue-order">
+            <label class="sr-only" for="orden">Ordenar reportes</label>
+            <select id="orden">
+              <option value="recientes">Más recientes</option>
+              <option value="urgencia">Mayor urgencia</option>
+              <option value="antiguos">Más antiguos</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="queue-search">
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+            <label class="sr-only" for="busqueda">Buscar reportes</label>
+            <input id="busqueda" type="search" placeholder="Nombre, cédula o código" autocomplete="off">
+          </div>
+          <button id="filtro-asignacion" class="chip queue-mios" type="button" aria-pressed="false" title="Mostrar solo mis reportes">Solo míos</button>
+        </div>
+
+        <div id="cola" class="queue-list">
+          <div class="queue-empty">
+            <svg class="queue-empty-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+            <strong>Esperando reportes</strong>
+            <span>Cuando llegue información por WebSocket aparecerá aquí.</span>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel op-panel" aria-labelledby="detalle-titulo">
+        <div class="op-head">
+          <h2 id="detalle-titulo">Detalle operativo</h2>
+          <span id="detalle-badge" class="op-head-badge">Sin selección</span>
+        </div>
+
+        <div id="detalle" class="op-body">
+          <div class="op-empty">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5 19.5 12 12 14.2 9.5 21 5 3.5Z"/></svg>
+            <p>Selecciona un reporte para ver datos del ciudadano, contacto, ubicación y acciones de atención</p>
+          </div>
+        </div>
+
+        <div class="mini-map-wrap">
+          <div id="mini-mapa" role="region" aria-label="Mini mapa de la ubicación del reporte"></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>

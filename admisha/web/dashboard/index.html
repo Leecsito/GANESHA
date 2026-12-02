@@ -23,6 +23,8 @@
     <nav class="topnav" aria-label="Navegación principal">
       <a class="nav-item" href="/geoportal/">Geoportal</a>
       <a class="nav-item active" href="/dashboard/">Dashboard</a>
+      <a class="nav-item" href="/gestion/">Gestión</a>
+      <a class="nav-item" href="/ciudadanos/">Ciudadanos</a>
     </nav>
 
     <div class="userbox">
@@ -36,153 +38,531 @@
   </header>
 
   <main class="dash">
-    <section class="panel dash-filters" aria-label="Filtros del dashboard">
-      <div class="panel-heading">
-        <div>
-          <h2>Filtros compartidos</h2>
-          <p>Los mismos criterios del geoportal</p>
-        </div>
+    <section class="dash-head" aria-labelledby="dash-title">
+      <div class="dash-head-copy">
+        <p class="dash-eyebrow">Analítica operativa</p>
+        <h1 id="dash-title">Dashboard de incidencias</h1>
+        <p>Visión consolidada de los reportes ciudadanos de Riobamba.</p>
       </div>
 
-      <label for="filtro-categoria">Categoría</label>
-      <select id="filtro-categoria"><option value="">Todas</option></select>
-
-      <label for="filtro-subcategoria">Subcategoría</label>
-      <select id="filtro-subcategoria"><option value="">Todas</option></select>
-
-      <label for="filtro-urgencia">Urgencia</label>
-      <select id="filtro-urgencia">
-        <option value="">Todas</option>
-        <option value="alta">Alta</option>
-        <option value="media">Media</option>
-        <option value="baja">Baja</option>
-      </select>
-
-      <label for="filtro-estado">Estado</label>
-      <select id="filtro-estado">
-        <option value="">Todos</option>
-        <option value="pendiente">Pendiente</option>
-        <option value="en atencion">En atención</option>
-        <option value="cerrada">Cerrada</option>
-      </select>
-
-      <div class="date-row">
-        <div>
-          <label for="fecha-desde">Desde</label>
-          <input id="fecha-desde" type="date">
-        </div>
-        <div>
-          <label for="fecha-hasta">Hasta</label>
-          <input id="fecha-hasta" type="date">
+      <div class="export-wrap">
+        <button id="export-btn" class="export-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 19h14"/></svg>
+          Exportar reporte
+          <svg class="export-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+        </button>
+        <div id="export-menu" class="export-menu" role="menu" hidden>
+          <button type="button" class="export-option" role="menuitem" data-formato="pdf">
+            <span class="export-option-icon export-option-pdf" aria-hidden="true">PDF</span>
+            <span class="export-option-copy">
+              <strong>Documento PDF</strong>
+              <small>2 páginas A4 horizontales</small>
+            </span>
+          </button>
+          <button type="button" class="export-option" role="menuitem" data-formato="imagen">
+            <span class="export-option-icon export-option-png" aria-hidden="true">PNG</span>
+            <span class="export-option-copy">
+              <strong>Dos imágenes PNG</strong>
+              <small>dashboard_p1.png y dashboard_p2.png</small>
+            </span>
+          </button>
         </div>
       </div>
-
-      <button id="limpiar" class="secondary" type="button">Limpiar filtros</button>
-      <p id="dash-error" class="dash-error" role="alert"></p>
     </section>
 
-    <section class="dash-content">
-      <div class="kpi-grid">
-        <article class="kpi-card">
-          <span>Total de reportes</span>
-          <strong id="kpi-total">—</strong>
-          <small>En el filtro actual</small>
-        </article>
-        <article class="kpi-card kpi-pending">
-          <span>Pendientes</span>
-          <strong id="kpi-pendientes">—</strong>
-          <small>Sin iniciar atención</small>
-        </article>
-        <article class="kpi-card kpi-attention">
-          <span>En atención</span>
-          <strong id="kpi-atencion">—</strong>
-          <small>Gestión en curso</small>
-        </article>
-        <article class="kpi-card kpi-closed">
-          <span>Cerradas</span>
-          <strong id="kpi-cerradas">—</strong>
-          <small>Solventadas</small>
-        </article>
-        <article class="kpi-card kpi-urgent">
-          <span>Alta urgencia abiertas</span>
-          <strong id="kpi-urgentes">—</strong>
-          <small>Requieren prioridad</small>
-        </article>
-        <article class="kpi-card">
-          <span>Tiempo promedio</span>
-          <strong id="kpi-tiempo">—</strong>
-          <small>Horas hasta cerrar</small>
-        </article>
-        <article class="kpi-card">
-          <span>% Resolución</span>
-          <strong id="kpi-resolucion">—</strong>
-          <small>Cerradas sobre total</small>
-        </article>
-      </div>
+    <section class="kpi-grid" aria-label="Indicadores del dashboard">
+      <article class="kpi-card kpi-total">
+        <span class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 19V5m0 14h16M8 16v-5m4 5V8m4 8v-3"/></svg>
+        </span>
+        <div class="kpi-body">
+          <span class="kpi-label">Total analizado</span>
+          <strong class="kpi-value" id="kpi-total">—</strong>
+        </div>
+      </article>
 
-      <div class="charts-grid">
-        <article class="panel chart-card">
-          <header><h2>Reportes por categoría</h2><span>Distribución actual</span></header>
-          <div class="chart-box">
-            <canvas id="chart-categoria" aria-label="Reportes por categoría"></canvas>
-            <p class="chart-empty" hidden>Sin datos para este filtro</p>
-          </div>
-        </article>
+      <article class="kpi-card kpi-pendientes">
+        <span class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+        </span>
+        <div class="kpi-body">
+          <span class="kpi-label">Pendientes</span>
+          <strong class="kpi-value" id="kpi-pendientes">—</strong>
+        </div>
+      </article>
 
-        <article class="panel chart-card">
-          <header><h2>Reportes por estado</h2><span>Avance de gestión</span></header>
-          <div class="chart-box">
-            <canvas id="chart-estado" aria-label="Reportes por estado"></canvas>
-            <p class="chart-empty" hidden>Sin datos para este filtro</p>
-          </div>
-        </article>
+      <article class="kpi-card kpi-urgencia">
+        <span class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 4 3.5 19h17L12 4Z"/><path d="M12 9v4m0 3h.01"/></svg>
+        </span>
+        <div class="kpi-body">
+          <span class="kpi-label">Alta urgencia</span>
+          <strong class="kpi-value" id="kpi-urgencia">—</strong>
+        </div>
+      </article>
 
-        <article class="panel chart-card">
-          <header><h2>Reportes por urgencia</h2><span>Prioridad calculada</span></header>
-          <div class="chart-box">
-            <canvas id="chart-urgencia" aria-label="Reportes por urgencia"></canvas>
-            <p class="chart-empty" hidden>Sin datos para este filtro</p>
-          </div>
-        </article>
+      <article class="kpi-card kpi-atencion">
+        <span class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+        </span>
+        <div class="kpi-body">
+          <span class="kpi-label">En atención</span>
+          <strong class="kpi-value" id="kpi-atencion">—</strong>
+        </div>
+      </article>
 
-        <article class="panel chart-card">
-          <header><h2>Evolución diaria</h2><span>Reportes recibidos por fecha</span></header>
-          <div class="chart-box">
-            <canvas id="chart-evolucion" aria-label="Evolución diaria de reportes"></canvas>
-            <p class="chart-empty" hidden>Sin datos para este filtro</p>
-          </div>
-        </article>
+      <article class="kpi-card kpi-cerradas">
+        <span class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m8.5 12 2.4 2.4 4.6-4.8"/></svg>
+        </span>
+        <div class="kpi-body">
+          <span class="kpi-label">Cerradas</span>
+          <strong class="kpi-value" id="kpi-cerradas">—</strong>
+        </div>
+      </article>
 
-        <article class="panel chart-card chart-wide">
-          <header><h2>Carga por funcionario</h2><span>Asignados, abiertos y cerrados</span></header>
-          <div class="chart-box chart-box-wide">
-            <canvas id="chart-funcionario" aria-label="Carga por funcionario"></canvas>
-            <p class="chart-empty" hidden>Sin datos para este filtro</p>
-          </div>
-        </article>
-      </div>
-
-      <article class="panel dash-map-card">
-        <header class="dash-map-head">
-          <div>
-            <h2>Mapa de calor de reportes</h2>
-            <p>Concentración y urgencia en Riobamba</p>
-          </div>
-          <div class="map-legend">
-            <span><i class="dot-urgent"></i>Alta</span>
-            <span><i class="dot-medium"></i>Media</span>
-            <span><i class="dot-low"></i>Baja</span>
-          </div>
-        </header>
-        <div id="dash-map" class="dash-map"></div>
-        <p id="dash-map-empty" class="chart-empty" hidden>Sin datos para este filtro</p>
+      <article class="kpi-card kpi-ciudadanos">
+        <span class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3"/><path d="M3.5 19c.6-3.2 2.7-5 5.5-5s4.9 1.8 5.5 5M16 7a3 3 0 0 1 0 6m1.2 2.2c1.9.5 3.1 2.1 3.5 4.8"/></svg>
+        </span>
+        <div class="kpi-body">
+          <span class="kpi-label">Ciudadanos activos</span>
+          <strong class="kpi-value" id="kpi-ciudadanos">—</strong>
+        </div>
       </article>
     </section>
+
+    <section class="dash-main">
+      <aside class="panel dash-filters" aria-labelledby="filtros-titulo">
+        <div class="filters-heading">
+          <h2 id="filtros-titulo">Filtros</h2>
+          <span id="filtros-total" class="filters-count" aria-live="polite">0 reportes</span>
+        </div>
+        <p class="filters-sub">Reportes urbanos de Riobamba</p>
+
+        <div class="filter-group">
+          <label class="filter-label" for="filtro-buscar">Buscar</label>
+          <div class="search-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+            <input id="filtro-buscar" type="search" placeholder="Código, ciudadano, ubicación..." autocomplete="off">
+          </div>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label">Fechas <span class="filter-hint">(Desde – Hasta)</span></span>
+          <div class="date-row">
+            <div>
+              <label class="sr-only" for="fecha-desde">Desde</label>
+              <input id="fecha-desde" type="date">
+            </div>
+            <div>
+              <label class="sr-only" for="fecha-hasta">Hasta</label>
+              <input id="fecha-hasta" type="date">
+            </div>
+          </div>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label">Hora <span class="filter-hint">(Rango)</span></span>
+          <div class="hour-range">
+            <div class="hour-labels">
+              <span id="hora-desde-label">00:00</span>
+              <span class="hour-sep">/</span>
+              <span id="hora-hasta-label">24:00</span>
+            </div>
+            <div class="range">
+              <div class="range-track" aria-hidden="true"></div>
+              <div id="range-fill" class="range-fill" aria-hidden="true"></div>
+              <input id="hora-desde" type="range" min="0" max="24" step="1" value="0" aria-label="Hora inicial del filtro">
+              <input id="hora-hasta" type="range" min="0" max="24" step="1" value="24" aria-label="Hora final del filtro">
+            </div>
+          </div>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label" id="filtro-categoria-label">Categoría</span>
+          <div id="filtro-categoria" class="chip-group" role="group" aria-labelledby="filtro-categoria-label">
+            <button type="button" class="chip" data-value="" aria-pressed="true">Todas</button>
+          </div>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label" id="filtro-urgencia-label">Urgencia</span>
+          <div id="filtro-urgencia" class="chip-group" role="group" aria-labelledby="filtro-urgencia-label">
+            <button type="button" class="chip" data-value="" aria-pressed="true">Todas</button>
+            <button type="button" class="chip" data-value="alta" aria-pressed="false"><i class="chip-dot dot-urgent" aria-hidden="true"></i>Alta</button>
+            <button type="button" class="chip" data-value="media" aria-pressed="false"><i class="chip-dot dot-medium" aria-hidden="true"></i>Media</button>
+            <button type="button" class="chip" data-value="baja" aria-pressed="false"><i class="chip-dot dot-low" aria-hidden="true"></i>Baja</button>
+          </div>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label" id="filtro-estado-label">Estado</span>
+          <div id="filtro-estado" class="chip-group" role="group" aria-labelledby="filtro-estado-label">
+            <button type="button" class="chip" data-value="" aria-pressed="true">Todos</button>
+            <button type="button" class="chip" data-value="pendiente" aria-pressed="false">Pendiente</button>
+            <button type="button" class="chip" data-value="en atencion" aria-pressed="false">En atención</button>
+            <button type="button" class="chip" data-value="cerrada" aria-pressed="false">Cerrada</button>
+          </div>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label" for="filtro-ciudadano">Ciudadano emisor</label>
+          <select id="filtro-ciudadano">
+            <option value="">Todos los ciudadanos</option>
+          </select>
+        </div>
+
+        <button id="limpiar" class="limpiar" type="button" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M20 20v-6h-6"/><path d="M5.5 15a7 7 0 0 0 11.7 2.6L20 14M4 10l2.8-3.6A7 7 0 0 1 18.5 9"/></svg>
+          Limpiar todo
+        </button>
+        <p id="dash-error" class="dash-error" role="alert"></p>
+      </aside>
+
+      <article class="panel dash-map-card" aria-labelledby="mapa-titulo">
+        <header class="dash-map-head">
+          <div>
+            <p class="map-eyebrow">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c4-4.4 6-7.6 6-10a6 6 0 1 0-12 0c0 2.4 2 5.6 6 10Z"/><circle cx="12" cy="11" r="2"/></svg>
+              Cobertura geográfica principal
+            </p>
+            <h2 id="mapa-titulo">Mapa de calor de incidencias</h2>
+            <p id="map-subtitle">0 reportes georreferenciados</p>
+          </div>
+          <button id="centrar-mapa" class="map-center" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+            Centrar mapa
+          </button>
+        </header>
+        <div class="map-wrap">
+          <div id="dash-map" class="dash-map"></div>
+          <p id="dash-map-empty" class="map-empty" hidden>Sin datos para este filtro</p>
+        </div>
+      </article>
+    </section>
+
+    <section class="chart-columns" aria-label="Gráficos y resumen ejecutivo">
+      <div class="chart-col">
+        <article class="panel chart-card">
+          <header class="chart-head">
+            <div>
+              <h2>Tendencia de reportes</h2>
+              <p>Volumen diario para detectar picos y fluctuaciones</p>
+            </div>
+          </header>
+          <div class="chart-box chart-box-trend">
+            <canvas id="chart-tendencia" aria-label="Tendencia diaria de reportes"></canvas>
+            <p class="chart-empty" hidden>Sin datos para este filtro</p>
+          </div>
+        </article>
+
+        <article class="panel summary-card">
+          <header class="chart-head">
+            <div>
+              <h2>Resumen ejecutivo</h2>
+              <p>Métricas clave de atención y casos recientes</p>
+            </div>
+          </header>
+          <div class="summary-metrics">
+            <div class="summary-metric">
+              <span>Georreferenciados</span>
+              <strong id="res-georref">0%</strong>
+            </div>
+            <div class="summary-metric">
+              <span>Tasa de cierre</span>
+              <strong id="res-cierre">0%</strong>
+            </div>
+            <div class="summary-metric">
+              <span>Promedio diario</span>
+              <strong id="res-promedio">0</strong>
+            </div>
+          </div>
+          <div class="summary-table-wrap">
+            <table class="summary-table">
+              <thead>
+                <tr>
+                  <th scope="col">Fecha</th>
+                  <th scope="col">Categoría</th>
+                  <th scope="col">Ciudadano</th>
+                  <th scope="col">Estado</th>
+                </tr>
+              </thead>
+              <tbody id="res-tabla"></tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+
+      <div class="chart-col">
+        <article class="panel chart-card">
+          <header class="chart-head chart-head-row">
+            <div>
+              <h2>Distribución por hora del día</h2>
+              <p>Identifica franjas horarias críticas para la atención</p>
+            </div>
+            <span id="pico-hora" class="peak-badge" hidden></span>
+          </header>
+          <div class="chart-box chart-box-hours">
+            <canvas id="chart-horas" aria-label="Distribución de reportes por hora del día"></canvas>
+            <p class="chart-empty" hidden>Sin datos para este filtro</p>
+          </div>
+        </article>
+
+        <article class="panel rankings-card">
+          <section class="ranking-block" aria-labelledby="zonas-titulo">
+            <header class="chart-head">
+              <div>
+                <h2 id="zonas-titulo">Zonas con mayor concentración</h2>
+                <p>Coordenadas agrupadas a 3 decimales</p>
+              </div>
+            </header>
+            <ol id="lista-zonas" class="ranking-list"></ol>
+            <p id="zonas-empty" class="inline-empty" hidden>Sin datos para este filtro</p>
+          </section>
+
+          <section class="ranking-block" aria-labelledby="ciudadanos-titulo">
+            <header class="chart-head">
+              <div>
+                <h2 id="ciudadanos-titulo">Ciudadanos con más reportes</h2>
+                <p>Principales emisores dentro del filtro</p>
+              </div>
+            </header>
+            <ol id="lista-ciudadanos" class="ranking-list"></ol>
+            <p id="ciudadanos-empty" class="inline-empty" hidden>Sin datos para este filtro</p>
+          </section>
+        </article>
+      </div>
+
+      <div class="chart-col">
+        <article class="panel chart-card">
+          <header class="chart-head">
+            <div>
+              <h2>Composición por categoría</h2>
+              <p>Proporción por categoría de incidencia</p>
+            </div>
+          </header>
+          <div class="donut-layout">
+            <div class="donut-box">
+              <canvas id="chart-categoria" aria-label="Composición de reportes por categoría"></canvas>
+              <div class="donut-center" aria-hidden="true">
+                <strong id="donut-total">0</strong>
+                <span>reportes</span>
+              </div>
+            </div>
+            <ul id="categoria-leyenda" class="donut-legend"></ul>
+          </div>
+        </article>
+
+        <article class="panel chart-card">
+          <header class="chart-head">
+            <div>
+              <h2>Estado de atención</h2>
+              <p>Embudo de resolución de casos</p>
+            </div>
+          </header>
+          <div class="chart-box chart-box-funnel">
+            <canvas id="chart-funnel" aria-label="Embudo de estados de atención"></canvas>
+            <p class="chart-empty" hidden>Sin datos para este filtro</p>
+          </div>
+          <ul id="funnel-leyenda" class="funnel-legend"></ul>
+        </article>
+
+        <article class="panel chart-card">
+          <header class="chart-head">
+            <div>
+              <h2>Distribución por urgencia</h2>
+              <p>Prioridad calculada de los reportes</p>
+            </div>
+          </header>
+          <div class="chart-box chart-box-urgency">
+            <canvas id="chart-urgencia" aria-label="Distribución de reportes por urgencia"></canvas>
+            <p class="chart-empty" hidden>Sin datos para este filtro</p>
+          </div>
+        </article>
+      </div>
+    </section>
   </main>
+
+  <div id="export-root" class="export-root" aria-hidden="true">
+    <section id="export-page-1" class="export-page">
+      <header class="exp-head">
+        <div class="exp-brand">
+          <img class="exp-logo" src="/ganesha.svg" alt="">
+          <div class="exp-brand-copy">
+            <strong>GANESHA</strong>
+            <span>Dashboard de incidencias</span>
+          </div>
+        </div>
+        <div class="exp-meta">
+          <strong>Reporte ejecutivo</strong>
+          <span id="export-fecha"></span>
+        </div>
+      </header>
+
+      <div class="exp-filter-row">
+        <span class="exp-overline">Filtros aplicados</span>
+        <div id="export-filtros" class="exp-filter-list"></div>
+      </div>
+
+      <div class="exp-kpis">
+        <div class="exp-kpi"><span>Total analizado</span><strong id="export-kpi-total">0</strong></div>
+        <div class="exp-kpi"><span>Pendientes</span><strong id="export-kpi-pendientes">0</strong></div>
+        <div class="exp-kpi"><span>Alta urgencia</span><strong id="export-kpi-urgencia">0</strong></div>
+        <div class="exp-kpi"><span>En atención</span><strong id="export-kpi-atencion">0</strong></div>
+        <div class="exp-kpi"><span>Cerradas</span><strong id="export-kpi-cerradas">0</strong></div>
+        <div class="exp-kpi"><span>Ciudadanos activos</span><strong id="export-kpi-ciudadanos">0</strong></div>
+      </div>
+
+      <section class="exp-map-card">
+        <div class="exp-map-head">
+          <div>
+            <span class="exp-overline">Cobertura geográfica principal</span>
+            <h2>Mapa de calor de incidencias</h2>
+            <p id="export-map-sub">0 reportes georreferenciados</p>
+          </div>
+          <span class="exp-map-location">Riobamba · Ecuador</span>
+        </div>
+        <div id="export-map" class="exp-map"></div>
+      </section>
+
+      <footer class="exp-foot">
+        <span>Generado automáticamente por GANESHA</span>
+        <span>Página 1 de 2</span>
+      </footer>
+    </section>
+
+    <section id="export-page-2" class="export-page">
+      <header class="exp-head exp-head-compact">
+        <div class="exp-brand">
+          <img class="exp-logo" src="/ganesha.svg" alt="">
+          <div class="exp-brand-copy">
+            <strong>GANESHA</strong>
+            <span>Dashboard de incidencias</span>
+          </div>
+        </div>
+        <div class="exp-meta">
+          <strong>Gráficos y resumen ejecutivo</strong>
+          <span id="export-fecha-2"></span>
+        </div>
+      </header>
+
+      <div class="exp-columns">
+        <div class="exp-col">
+          <article class="exp-card exp-card-trend">
+            <div class="exp-card-head">
+              <h3>Tendencia de reportes</h3>
+              <span>Volumen diario</span>
+            </div>
+            <div class="exp-chart exp-chart-trend">
+              <canvas id="export-chart-tendencia"></canvas>
+              <p class="chart-empty" hidden>Sin datos para este filtro</p>
+            </div>
+          </article>
+
+          <article class="exp-card exp-card-summary">
+            <div class="exp-card-head">
+              <h3>Resumen ejecutivo</h3>
+              <span>Métricas y casos recientes</span>
+            </div>
+            <div class="exp-metrics">
+              <div><span>Georreferenciados</span><strong id="export-res-georref">0%</strong></div>
+              <div><span>Tasa de cierre</span><strong id="export-res-cierre">0%</strong></div>
+              <div><span>Promedio diario</span><strong id="export-res-promedio">0</strong></div>
+            </div>
+            <table class="exp-table">
+              <thead>
+                <tr>
+                  <th scope="col">Fecha</th>
+                  <th scope="col">Categoría</th>
+                  <th scope="col">Ciudadano</th>
+                  <th scope="col">Estado</th>
+                </tr>
+              </thead>
+              <tbody id="export-tabla"></tbody>
+            </table>
+          </article>
+        </div>
+
+        <div class="exp-col">
+          <article class="exp-card exp-card-hours">
+            <div class="exp-card-head">
+              <h3>Distribución por hora del día</h3>
+              <span id="export-pico" class="exp-peak" hidden></span>
+            </div>
+            <div class="exp-chart exp-chart-hours">
+              <canvas id="export-chart-horas"></canvas>
+              <p class="chart-empty" hidden>Sin datos para este filtro</p>
+            </div>
+          </article>
+
+          <article class="exp-card exp-card-rankings">
+            <section class="exp-rank-block">
+              <div class="exp-card-head"><h3>Zonas con mayor concentración</h3></div>
+              <ol id="export-zonas" class="exp-ranking"></ol>
+              <p id="export-zonas-empty" class="exp-empty" hidden>Sin datos para este filtro</p>
+            </section>
+            <section class="exp-rank-block">
+              <div class="exp-card-head"><h3>Ciudadanos con más reportes</h3></div>
+              <ol id="export-ciudadanos" class="exp-ranking"></ol>
+              <p id="export-ciudadanos-empty" class="exp-empty" hidden>Sin datos para este filtro</p>
+            </section>
+          </article>
+        </div>
+
+        <div class="exp-col">
+          <article class="exp-card exp-card-category">
+            <div class="exp-card-head"><h3>Composición por categoría</h3></div>
+            <div class="exp-donut-wrap">
+              <div class="exp-donut">
+                <canvas id="export-chart-categoria"></canvas>
+                <div class="exp-donut-center" aria-hidden="true">
+                  <strong id="export-donut-total">0</strong>
+                  <span>reportes</span>
+                </div>
+              </div>
+              <ul id="export-categoria-leyenda" class="exp-legend"></ul>
+            </div>
+          </article>
+
+          <article class="exp-card exp-card-funnel">
+            <div class="exp-card-head"><h3>Estado de atención</h3></div>
+            <div class="exp-chart exp-chart-funnel">
+              <canvas id="export-chart-funnel"></canvas>
+              <p class="chart-empty" hidden>Sin datos para este filtro</p>
+            </div>
+          </article>
+
+          <article class="exp-card exp-card-urgency">
+            <div class="exp-card-head"><h3>Distribución por urgencia</h3></div>
+            <div class="exp-chart exp-chart-urgency">
+              <canvas id="export-chart-urgencia"></canvas>
+              <p class="chart-empty" hidden>Sin datos para este filtro</p>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <footer class="exp-foot">
+        <span>Generado automáticamente por GANESHA</span>
+        <span>Página 2 de 2</span>
+      </footer>
+    </section>
+  </div>
+
+  <div id="export-status" class="export-status" hidden aria-live="polite">
+    <div class="export-status-card">
+      <span class="spinner" aria-hidden="true"></span>
+      <strong>Generando reporte...</strong>
+      <p>Preparando las páginas, los gráficos y el mapa.</p>
+    </div>
+  </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
   <script src="script.js"></script>
 </body>
 </html>

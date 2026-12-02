@@ -58,6 +58,16 @@ REPORTE_SELECT = """
       LEFT JOIN funcionarios f ON f.id = r.funcionario_id
 """
 
+CIUDADANO_SELECT = """
+    SELECT c.id, c.nombre, c.cedula, c.telefono, c.correo,
+           to_char(c.creado_en, 'YYYY-MM-DD HH24:MI') AS creado_en,
+           (c.password_hash IS NOT NULL) AS tiene_cuenta,
+           (SELECT count(*) FROM reportes r
+             WHERE r.ciudadano_id = c.id) AS total_reportes
+      FROM ciudadanos c
+     ORDER BY c.creado_en DESC, c.id DESC
+"""
+
 
 class LoginRequest(BaseModel):
     correo: str
@@ -203,6 +213,14 @@ def detalle_reporte(reporte_id: int) -> dict | None:
             return reporte
 
 
+def listar_ciudadanos() -> list[dict]:
+    """Ciudadanos registrados con el conteo de reportes; nunca el hash."""
+    with conectar() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(CIUDADANO_SELECT)
+            return cur.fetchall()
+
+
 def _huella(reportes: list[dict]) -> tuple:
     return tuple(
         (
@@ -277,6 +295,18 @@ def catalogo_admin(_funcionario: dict = Depends(funcionario_requerido)):
     return {"categorias": categorias, "funcionarios": funcionarios}
 
 
+@app.get("/api/admin/ciudadanos")
+def ciudadanos_admin(_funcionario: dict = Depends(funcionario_requerido)):
+    """Lista de solo lectura de los ciudadanos registrados desde el chat."""
+    try:
+        ciudadanos = listar_ciudadanos()
+    except psycopg.OperationalError:
+        raise HTTPException(
+            status_code=503, detail="No se pudo conectar con PostgreSQL"
+        )
+    return {"total": len(ciudadanos), "ciudadanos": ciudadanos}
+
+
 @app.get("/api/admin/reportes")
 def reportes_admin(
     categoria: str | None = None,
@@ -340,29 +370,46 @@ def asignar_reporte(
     body: AsignarRequest,
     funcionario: dict = Depends(funcionario_requerido),
 ):
-    """Asigna un funcionario existente al reporte."""
+    """Autoasigna el reporte al funcionario autenticado."""
+    if body.funcionario_id != funcionario["id"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Solo puedes tomar un reporte para ti.",
+        )
     try:
-        objetivo = _buscar_funcionario(body.funcionario_id)
-        if not objetivo:
-            raise HTTPException(status_code=404, detail="Funcionario no encontrado")
         with conectar() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE reportes SET funcionario_id = %s WHERE id = %s"
-                    " RETURNING id",
-                    (body.funcionario_id, reporte_id),
-                )
-                if not cur.fetchone():
-                    raise HTTPException(
-                        status_code=404, detail="Reporte no encontrado"
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT estado, funcionario_id FROM reportes "
+                        "WHERE id = %s FOR UPDATE",
+                        (reporte_id,),
+                    )
+                    fila = cur.fetchone()
+                    if not fila:
+                        raise HTTPException(
+                            status_code=404, detail="Reporte no encontrado"
+                        )
+                    estado, asignado = fila
+                    if estado == "cerrada":
+                        raise HTTPException(
+                            status_code=409,
+                            detail="El reporte está cerrado y no se puede tomar.",
+                        )
+                    if asignado is not None and asignado != funcionario["id"]:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="El reporte ya está asignado a otro funcionario.",
+                        )
+                    cur.execute(
+                        "UPDATE reportes SET funcionario_id = %s WHERE id = %s",
+                        (funcionario["id"], reporte_id),
                     )
     except psycopg.OperationalError:
         raise HTTPException(
             status_code=503, detail="No se pudo conectar con PostgreSQL"
         )
-    reporte = detalle_reporte(reporte_id)
-    reporte["asignado_por"] = funcionario["nombre"]
-    return reporte
+    return detalle_reporte(reporte_id)
 
 
 @app.post("/api/admin/reportes/{reporte_id}/estado")
@@ -378,7 +425,8 @@ def cambiar_estado(
             with conn.transaction():
                 with conn.cursor() as cur:
                     cur.execute(
-                        "SELECT estado FROM reportes WHERE id = %s FOR UPDATE",
+                        "SELECT estado, funcionario_id FROM reportes "
+                        "WHERE id = %s FOR UPDATE",
                         (reporte_id,),
                     )
                     fila = cur.fetchone()
@@ -386,7 +434,16 @@ def cambiar_estado(
                         raise HTTPException(
                             status_code=404, detail="Reporte no encontrado"
                         )
-                    anterior = fila[0]
+                    anterior, asignado = fila
+                    if asignado != funcionario["id"]:
+                        raise HTTPException(
+                            status_code=409,
+                            detail=(
+                                "Toma el reporte antes de cambiar su estado."
+                                if asignado is None
+                                else "El reporte está asignado a otro funcionario."
+                            ),
+                        )
                     if nuevo not in TRANSICIONES.get(anterior, set()):
                         raise HTTPException(
                             status_code=409,
@@ -501,6 +558,25 @@ def dashboard_admin(
                 (cerradas / total) * 100, 1
             ) if total else 0,
         },
+        "reportes": [
+            {
+                "id": reporte["id"],
+                "codigo_seguimiento": reporte["codigo_seguimiento"],
+                "ciudadano_id": reporte["ciudadano_id"],
+                "ciudadano": reporte["ciudadano"],
+                "categoria": reporte["categoria"],
+                "subcategoria": reporte["subcategoria"],
+                "ubicacion": reporte["ubicacion"],
+                "lat": reporte["latitud"],
+                "lon": reporte["longitud"],
+                "urgencia": reporte["urgencia"],
+                "estado": reporte["estado"],
+                "creado_en": reporte["creado_en"],
+                "fecha": reporte["fecha"],
+                "hora": _hora_creado(reporte["creado_en"]),
+            }
+            for reporte in reportes
+        ],
         "por_categoria": [
             {"categoria": nombre, "total": cantidad}
             for nombre, cantidad in sorted(
@@ -528,6 +604,16 @@ def dashboard_admin(
         ],
         "mapa": mapa,
     }
+
+
+def _hora_creado(creado_en: str | None) -> int:
+    """Hora local (0-23) tal como la guarda PostgreSQL, sin desfase del navegador."""
+    if creado_en and len(creado_en) >= 13:
+        try:
+            return min(23, max(0, int(creado_en[11:13])))
+        except ValueError:
+            pass
+    return 0
 
 
 def _horas_entre(inicio: str | None, fin: str | None) -> float | None:
