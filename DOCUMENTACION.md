@@ -1157,7 +1157,7 @@ El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `catego
   - **Última hora:** `creado_en` dentro de los últimos 60 minutos.
   - **Geolocalizadas:** reportes con `latitud` y `longitud`.
   - **Total recibido:** total del snapshot.
-- Columna izquierda “Filtros” con reinicio inmediato: categoría por chips (Todas y las categorías de `GET /api/admin/catalogo`); urgencia por chips (Todas, Alta, Media, Baja); estado por chips (Todos, Pendiente, En atención, Cerrada); y rango de fechas con chips (Siempre, Hoy, 7 días, 30 días) más Desde/Hasta. La búsqueda por nombre, cédula, código de seguimiento o subcategoría y el botón “Solo míos” —que compara `funcionario_id` con el funcionario autenticado— están en la cabecera de la cola para dejar espacio a los filtros.
+- Columna izquierda “Filtros” con reinicio inmediato: categoría por chips (Todas y las categorías de `GET /api/admin/catalogo`); urgencia por chips (Todas, Alta, Media, Baja); estado por chips (Todos, Pendiente, En atención, Cerrada); y rango de fechas con chips (Siempre, Hoy, 7 días, 30 días) más Desde/Hasta. Los chips de categoría tienen mayor tamaño; urgencia y estado se muestran como chips compactos en flujo, no como botones de ancho completo. La búsqueda por nombre, cédula, código de seguimiento o subcategoría y el botón “Solo míos” —que compara `funcionario_id` con el funcionario autenticado— están en la cabecera de la cola para dejar espacio a los filtros.
 - Columna central “Cola de reportes”: contador de visibles, orden por “Más recientes”, “Mayor urgencia” o “Más antiguos”, y tarjetas con código, categoría/subcategoría, urgencia, estado, ubicación, fecha y funcionario asignado. Sin resultados muestra “Esperando reportes”; si los filtros ocultan todo, muestra “No hay reportes que coincidan con los filtros.”.
 - Actualización en vivo por `/ws/reportes` con reconexión automática cada 3 segundos y la misma lógica del geoportal. Si el reporte seleccionado cambia, se vuelve a consultar su detalle.
 - Columna derecha “Detalle operativo”: sin selección muestra el mensaje “Selecciona un reporte para ver datos del ciudadano, contacto, ubicación y acciones de atención”. Con selección consulta `GET /api/admin/reportes/{id}` y muestra ciudadano, cédula, teléfono (`tel:`), correo (`mailto:`), ubicación, descripción, código, acciones e historial. El mini mapa Leaflet permanece visible centrado en Riobamba y marca el punto del reporte cuando existe.
@@ -1169,7 +1169,7 @@ El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `catego
   - Los reportes asignados a otro funcionario son de solo lectura, igual que en el geoportal.
 - Tras cada acción se actualizan el detalle y la cola con la respuesta del backend; el WebSocket termina de sincronizar el resto. Todos los datos del usuario se pintan con `textContent` y nodos del DOM, no con `innerHTML`.
 - Los errores de carga del detalle o de las acciones se muestran dentro del panel, sin recargar la página. Si el reporte seleccionado desaparece del snapshot, el panel vuelve a “Sin selección”.
-- Responsive: por debajo de 980 px las columnas se apilan y los KPIs pasan a dos columnas; por debajo de 620 px, a una columna.
+- Reparto de anchos: filtros 320 px, cola flexible y detalle operativo `clamp(400px, 37vw, 660px)` para darle más anchura; por debajo de 1180 px se ajusta a 300 px y `clamp(360px, 33vw, 430px)`. Por debajo de 980 px las columnas se apilan y los KPIs pasan a dos columnas; por debajo de 620 px, a una columna.
 
 ### H. Ciudadanos
 
