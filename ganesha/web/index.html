@@ -25,22 +25,94 @@
           <option value="llama3.2">llama3.2</option>
           <option value="qwen2.5:1.5b">qwen2.5:1.5b</option>
         </select>
-        <button id="clear" type="button">Limpiar chat</button>
+        <button id="clear" type="button">Nuevo reporte</button>
       </div>
     </div>
   </header>
 
-  <main id="messages" aria-live="polite"></main>
+  <div class="app-shell">
+    <aside id="history-panel" class="chat-sidebar" aria-label="Reportes generados">
+      <div class="sidebar-head">
+        <div>
+          <p class="sidebar-eyebrow">Historial</p>
+          <h2>Reportes</h2>
+        </div>
+        <button id="close-history" class="panel-close mobile-only" type="button" aria-label="Cerrar historial">×</button>
+      </div>
 
-  <div class="info">
-    <div id="datos" class="datos"></div>
-    <div id="aviso" class="aviso" role="status" aria-live="polite"></div>
+      <button id="new-report" class="new-report-btn" type="button">
+        <span aria-hidden="true">+</span> Nuevo reporte
+      </button>
+
+      <div class="sidebar-section">
+        <p class="sidebar-label">Generados en este navegador</p>
+        <div id="report-history" class="report-history">
+          <p class="history-empty">Aún no has generado reportes.</p>
+        </div>
+      </div>
+
+      <p class="sidebar-note">
+        El historial guarda solo el código, la categoría, la subcategoría, la urgencia y la fecha. No guarda tus datos personales.
+      </p>
+    </aside>
+
+    <main class="chat-column">
+      <div class="chat-topbar">
+        <div>
+          <p class="chat-eyebrow">Asistente ciudadano</p>
+          <h2 id="chat-title">Nuevo reporte</h2>
+        </div>
+        <div class="chat-topbar-actions">
+          <span id="chat-status" class="chat-status">En línea</span>
+          <button id="toggle-history" class="icon-btn mobile-only" type="button">Reportes</button>
+          <button id="toggle-preview" class="icon-btn mobile-only" type="button">Vista previa</button>
+        </div>
+      </div>
+
+      <div id="messages" class="messages" aria-live="polite"></div>
+
+      <div class="composer">
+        <div class="progress-panel">
+          <div class="progress-head">
+            <span class="progress-label">Progreso del reporte</span>
+            <strong id="progress-value">0%</strong>
+          </div>
+          <div id="progress-track" class="progress-track" role="progressbar" aria-label="Progreso del reporte" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span id="progress-bar" class="progress-bar"></span>
+          </div>
+          <p id="progress-missing" class="progress-missing">Cuéntame qué está pasando para comenzar.</p>
+        </div>
+
+        <form id="form">
+          <input id="input" type="text" placeholder="Escribe un mensaje..." autocomplete="off" aria-label="Mensaje para GANESHA">
+          <button id="send" type="submit">Enviar</button>
+        </form>
+        <div id="aviso" class="aviso" role="status" aria-live="polite"></div>
+      </div>
+    </main>
+
+    <aside id="preview-panel" class="preview-column" aria-label="Vista previa del reporte">
+      <div class="preview-head">
+        <div>
+          <p class="chat-eyebrow">Vista previa</p>
+          <h2>Reporte generado</h2>
+        </div>
+        <div class="preview-head-actions">
+          <span id="preview-estado" class="preview-estado">Sin generar</span>
+          <button id="close-preview" class="panel-close mobile-only" type="button" aria-label="Cerrar vista previa">×</button>
+        </div>
+      </div>
+      <div id="report-preview" class="report-preview">
+        <div class="preview-empty">
+          <div class="preview-empty-icon" aria-hidden="true">◌</div>
+          <h3>Aún no hay un reporte</h3>
+          <p>Completa la conversación y aquí aparecerá la vista previa del reporte generado.</p>
+        </div>
+      </div>
+    </aside>
   </div>
 
-  <form id="form">
-    <input id="input" type="text" placeholder="Escribe un mensaje..." autocomplete="off">
-    <button id="send" type="submit">Enviar</button>
-  </form>
+  <div id="panel-overlay" class="panel-overlay" hidden></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="script.js"></script>

@@ -170,7 +170,7 @@ GANESHA/
 9. **Urgencia y descripción:** `evaluar_urgencia()` calcula solo en backend: base de la subcategoría; peligro inmediato = alta; personas vulnerables, varios afectados o bloqueo = al menos media; la base nunca se rebaja. `redactar_descripcion()` compone la descripción en tercera persona con fecha absoluta, hechos fusionados y contexto.
 10. **Preguntas:** `siguiente_pregunta()` devuelve una sola pregunta por turno, en orden natural, sin términos técnicos y sin repetir campos ya resueltos. `generar_respuesta_natural()` solo reformula esa pregunta; si la respuesta no cumple las validaciones, se usa la frase determinista.
 11. **Guardado:** `puede_guardar()` exige cédula válida, nombre completo, ubicación, punto en Riobamba, hechos, contexto (o “no precisado”), subcategoría válida, urgencia y descripción útil. `guardar_reporte()` reutiliza el ciudadano por cédula o lo crea, y crea el reporte en una transacción. El reporte nace con `estado = 'pendiente'` y `funcionario_id = NULL`.
-12. **Respuesta:** se devuelve `respuesta`, `datos`, `guardado`, `reporte_id`, `codigo_seguimiento`, `requiere_ubicacion` y `seconds`. Tras guardar, `datos` vuelve al estado vacío. El cierre no promete notificaciones inexistentes e indica guardar el código público para consultar el reporte en `viewesha`.
+12. **Respuesta:** se devuelve `respuesta`, `datos`, `guardado`, `reporte_id`, `codigo_seguimiento`, `reporte_guardado`, `requiere_ubicacion` y `seconds`. Tras guardar, `datos` vuelve al estado vacío. El cierre no promete notificaciones inexistentes e indica guardar el código público para consultar el reporte en `viewesha`.
 
 ### C. Máquina de Estados Lógica
 
@@ -378,6 +378,15 @@ Los campos de `datos` son:
   "guardado": true,
   "reporte_id": 19,
   "codigo_seguimiento": "K7M2P-Q9XR4",
+  "reporte_guardado": {
+    "cedula": "0100000090",
+    "nombre": "Ana Pérez",
+    "categoria": "Vías y tránsito",
+    "subcategoria": "Bache",
+    "urgencia": "media",
+    "ubicacion": "Av. Daniel León Borja",
+    "descripcion": "Bache en la calzada..."
+  },
   "requiere_ubicacion": false,
   "seconds": 18.01
 }
@@ -390,6 +399,7 @@ Los campos de `datos` son:
 | `guardado` | BOOLEAN | `true` solo si se insertó una fila en `reportes` |
 | `reporte_id` | INTEGER \| NULL | `id` interno del reporte creado; `null` si aún no se guardó |
 | `codigo_seguimiento` | TEXT \| NULL | Código público `XXXXX-XXXXX` para consultar en `viewesha`; `null` si aún no se guardó |
+| `reporte_guardado` | OBJECT \| NULL | Snapshot final del reporte (datos del ciudadano, clasificación, descripción, urgencia y ubicación); solo se envía al guardar y alimenta la vista previa del chat |
 | `requiere_ubicacion` | BOOLEAN | `true` si falta el punto y la pregunta pendiente es ubicación/mapa; el frontend muestra la tarjeta |
 | `seconds` | REAL | Tiempo total del endpoint (IA + base de datos) |
 
@@ -620,6 +630,9 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 |----------|------|-------------|
 | `history` | ARRAY | Historial de mensajes enviado completo en cada petición; inicia con el saludo del asistente |
 | `datos` | OBJECT | Estado acumulado del reporte: cédula, nombre, contactos, hechos, contexto, pendientes, intentos y banderas |
+| `reporteGuardado` | OBJECT \| NULL | Snapshot final recibido en `reporte_guardado`; alimenta la vista previa y la tarjeta de cierre |
+| `reporteSeleccionado` | TEXT \| NULL | Código del reporte activo en el historial lateral |
+| `reportesCompletos` | MAP | Snapshots completos de los reportes generados en esta sesión; se pierden al recargar |
 | `busy` | BOOLEAN | Bloquea envío, limpieza y cambio de modelo mientras hay una petición en vuelo |
 | `avisoTimer` | TIMER | Controla la desaparición del aviso de éxito a los 3 segundos |
 | `mapaCard` | ELEMENT \| NULL | Tarjeta de ubicación creada dinámicamente cuando `requiere_ubicacion = true` |
@@ -649,15 +662,18 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 1. **Saludo inicial:** invita a describir el problema con palabras; no pide categoría, urgencia ni nombre de entrada.
 2. **Envío:** al enviar, se añade el mensaje del usuario a `history`, se pinta su burbuja y aparece `"Pensando..."`.
 3. **Petición:** `fetch("/chat")` envía `{ model, messages, datos, evento }`. `evento="ubicacion_confirmada"` se usa al confirmar el mapa.
-4. **Éxito:** actualiza `datos`, reemplaza la burbuja temporal por la respuesta y muestra `modelo · N s`. Si `requiere_ubicacion` es `true`, inserta la tarjeta de ubicación. Si `guardado` es `true`, muestra `✓ Reporte #N registrado`, retira la tarjeta e inserta una tarjeta visible con el `codigo_seguimiento` y un botón **Copiar** (Clipboard API).
+4. **Éxito:** actualiza `datos`, reemplaza la burbuja temporal por la respuesta y muestra `modelo · N s`. Actualiza la barra de progreso y la vista previa. Si `requiere_ubicacion` es `true`, inserta la tarjeta de ubicación. Si `guardado` es `true`, muestra `✓ Reporte #N registrado`, retira la tarjeta, inserta una tarjeta visible con el `codigo_seguimiento`, guarda el resumen en el historial lateral y muestra el reporte completo en la vista previa.
 5. **Error:** elimina las burbujas temporales, revierte `history`, devuelve el texto al input y muestra una burbuja roja.
-6. **Limpiar chat:** reinicia `history`, `datos`, mensajes, aviso y mapa.
-7. **Panel de estado:** muestra nombre, cédula y contacto, el problema en lenguaje natural, ubicación, desde cuándo, afectados, personas vulnerables, peligro y punto marcado. **No muestra categoría, subcategoría ni urgencia como campos pendientes.**
-8. **Tarjeta de ubicación:** se inserta debajo del mensaje cuando `requiere_ubicacion = true`; incluye buscador, mapa, GPS y confirmación.
-9. **Buscador:** consulta Nominatim con `q=<texto>, Riobamba, Ecuador`, `viewbox` de Riobamba y hasta 5 resultados.
-10. **Mapa:** el ciudadano toca el punto exacto; `datos.latitud` y `datos.longitud` se actualizan.
-11. **Botón 📍:** usa `navigator.geolocation`; si no hay dirección, el backend obtiene una etiqueta con geocodificación inversa.
-12. **Confirmar ubicación:** envía `evento="ubicacion_confirmada"` con el texto “Ya marqué el punto en el mapa.”; el backend lo trata como evento, no como relato.
+6. **Nuevo reporte:** reinicia `history`, `datos`, mensajes, aviso y mapa sin borrar el historial de reportes.
+7. **Barra de progreso:** encima del input; calcula 11 campos ciudadanos (problema, ubicación, mapa, nombre, cédula, afectados, fecha de inicio, vulnerables, bloqueo, solicitud y riesgo) y muestra el porcentaje y los datos faltantes. Al guardar pasa a 100 %.
+8. **Vista previa:** panel derecho con el reporte en borrador o generado: categoría, subcategoría, urgencia, descripción, ubicación, coordenadas, código y datos del ciudadano. En el historial resumido no se muestran datos personales.
+9. **Historial local:** columna izquierda con los reportes generados en este navegador. Guarda en `localStorage` (`ganesha_reportes_v1`) solo código, categoría, subcategoría, urgencia y fecha; no guarda cédula, nombre, contactos ni coordenadas. El detalle completo vive en memoria durante la sesión.
+10. **Tarjeta de ubicación:** se inserta debajo del mensaje cuando `requiere_ubicacion = true`; incluye buscador, mapa, GPS y confirmación.
+11. **Buscador:** consulta Nominatim con `q=<texto>, Riobamba, Ecuador`, `viewbox` de Riobamba y hasta 5 resultados.
+12. **Mapa:** el ciudadano toca el punto exacto; `datos.latitud` y `datos.longitud` se actualizan.
+13. **Botón 📍:** usa `navigator.geolocation`; si no hay dirección, el backend obtiene una etiqueta con geocodificación inversa.
+14. **Confirmar ubicación:** envía `evento="ubicacion_confirmada"` con el texto “Ya marqué el punto en el mapa.”; el backend lo trata como evento, no como relato.
+15. **Paneles móviles:** por debajo de 980 px el historial y la vista previa se abren como paneles laterales con botones `Reportes` y `Vista previa`.
 
 ### C. Detalles de interfaz
 
@@ -670,16 +686,18 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | Mapa Leaflet | El usuario toca el punto exacto del problema; se coloca un marcador azul |
 | Botón 📍 | Solicita la ubicación GPS del navegador y coloca el marcador |
 | Botón `✓ Confirmar ubicación` | Envía el evento `ubicacion_confirmada` al chat |
-| Botón `Limpiar chat` | Reinicia la conversación, el estado y el mapa |
-| Panel de datos | Resumen en lenguaje natural con `white-space: pre-line`; sin campos técnicos |
+| Botón `Nuevo reporte` | Reinicia la conversación, el estado y el mapa; conserva el historial lateral |
+| Barra de progreso | Sobre el input; porcentaje y campos faltantes del reporte |
+| Historial lateral | Reportes generados en este navegador; guarda solo datos no personales |
+| Vista previa | Panel derecho con el reporte en borrador o generado y botón para copiar el código |
 | Código de seguimiento | Tarjeta posterior al cierre con el código, indicación de guardarlo y botón `Copiar` |
 | Avisos | Icono `✓` solo para éxito; `!` para errores o advertencias |
 | Burbujas | `textContent` en lugar de `innerHTML` para evitar inyección de HTML |
-| Responsive | Ancho máximo de 860 px y adaptación a móviles por debajo de 600 px |
-| Accesibilidad | `aria-live="polite"` en mensajes y avisos, `aria-label` en el selector |
+| Responsive | Tres columnas en escritorio; historial y vista previa como paneles laterales por debajo de 980 px |
+| Accesibilidad | `aria-live="polite"` en mensajes y avisos, `aria-label` en el selector y la barra de progreso |
 
 > [!NOTE]
-> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial y los datos en curso. La persistencia real está en PostgreSQL: `ciudadanos` y `reportes`. El geoportal y el dashboard del puerto 8001 y el portal público del puerto 8002 consultan las mismas tablas.
+> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial de mensajes y los datos en curso. El historial lateral solo conserva un resumen no sensible de los reportes generados (código, categoría, subcategoría, urgencia y fecha). La persistencia real está en PostgreSQL: `ciudadanos` y `reportes`. El geoportal y el dashboard del puerto 8001 y el portal público del puerto 8002 consultan las mismas tablas.
 
 ---
 
@@ -997,6 +1015,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 20. **Geocodificación inversa opcional:** si el usuario marca el mapa pero no escribe una dirección, el backend intenta obtener una etiqueta textual con Nominatim. Si falla, usa `Ubicación GPS (lat, lon)`. El punto del mapa sigue siendo el que eligió el usuario.
 21. **`urgencia_base` es una decisión de negocio:** los 15/24/16 valores asignados son una propuesta inicial. Deben revisarse con el municipio y ajustarse en `subcategorias.urgencia_base` sin tocar el código.
 22. **Consulta pública por código + 4 dígitos:** el código es aleatorio y único, pero los últimos 4 dígitos de la cédula son un segundo factor débil. El límite por IP es en memoria y se reinicia al reiniciar el proceso o al usar varios workers.
+23. **Historial del chat en `localStorage`:** guarda solo un resumen no sensible de los reportes (código, categoría, subcategoría, urgencia y fecha). El detalle completo de la vista previa vive en memoria y se pierde al recargar; para recuperarlo se usa el portal público con el código y los últimos 4 dígitos de la cédula.
 
 ---
 

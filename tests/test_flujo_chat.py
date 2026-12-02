@@ -336,6 +336,9 @@ class FlujoChatTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn("hace cuatro días", self.guardado["descripcion"])
         self.assertEqual(self.guardado["cedula"], CEDULA)
+        self.assertEqual(resultado["reporte_guardado"]["cedula"], CEDULA)
+        self.assertEqual(resultado["reporte_guardado"]["subcategoria"], "Bache")
+        self.assertIn("descripcion", resultado["reporte_guardado"])
 
     async def test_chat_duda_no_guarda(self):
         ColaFalsa.contenido = [{}]

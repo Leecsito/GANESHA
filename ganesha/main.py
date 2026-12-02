@@ -3116,6 +3116,7 @@ async def chat(body: ChatRequest):
         reporte_id: int | None = None,
         requiere_ubicacion: bool = False,
         codigo_seguimiento: str | None = None,
+        reporte_guardado: dict | None = None,
     ) -> dict:
         return {
             "respuesta": respuesta,
@@ -3123,6 +3124,7 @@ async def chat(body: ChatRequest):
             "guardado": guardado,
             "reporte_id": reporte_id,
             "codigo_seguimiento": codigo_seguimiento,
+            "reporte_guardado": reporte_guardado,
             "requiere_ubicacion": requiere_ubicacion,
             "seconds": round(time.perf_counter() - start, 2),
         }
@@ -3339,6 +3341,7 @@ async def chat(body: ChatRequest):
                     True,
                     reporte_id,
                     codigo_seguimiento=codigo_seguimiento,
+                    reporte_guardado=datos,
                 )
 
     datos["estado_flujo"] = "preguntando"
