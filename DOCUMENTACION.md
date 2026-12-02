@@ -38,6 +38,9 @@
 > [!NOTE]
 > No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. Cada frontend está separado en componentes con `index.html`, `style.css` y `script.js`; Leaflet, Leaflet.markercluster, Leaflet.heat y Chart.js se cargan por CDN. El acceso a PostgreSQL se realiza con SQL parametrizado directo y la conexión común se centraliza en `comun/db.py`.
 
+> [!NOTE]
+> **Identidad visual:** las tres apps comparten el isotipo `ganesha.svg` y la paleta `#1D356D`, `#52366F`, `#86396E`, `#C23E73` y `#FFE4F6`. El body usa fondos claros, mientras que los encabezados, botones principales y elementos de énfasis usan los tonos oscuros. Cada backend sirve el isotipo en `GET /ganesha.svg` para el encabezado y el favicon.
+
 ---
 
 ## 2. Estructura de Directorios
@@ -52,11 +55,13 @@ GANESHA/
 ├── ganesha/                 # App 1: chat ciudadano (puerto 8000)
 │   ├── __init__.py
 │   ├── main.py
+│   ├── ganesha.svg          # Isotipo oficial
 │   └── web/                 # index.html, style.css, script.js
 │
 ├── admisha/                 # App 2: geogestor administrativo (puerto 8001)
 │   ├── __init__.py
 │   ├── admin.py
+│   ├── ganesha.svg          # Isotipo oficial
 │   └── web/                 # login, geoportal/, dashboard/
 │       ├── index.html
 │       ├── style.css
@@ -67,6 +72,7 @@ GANESHA/
 ├── viewesha/                # App 3: portal público (puerto 8002)
 │   ├── __init__.py
 │   ├── viewesha.py
+│   ├── ganesha.svg          # Isotipo oficial
 │   └── web/                 # index.html, style.css, script.js, consulta/
 │       ├── index.html
 │       ├── style.css
@@ -259,6 +265,7 @@ Entrada
 | Método | Ruta | Descripción | Respuesta |
 |--------|------|-------------|-----------|
 | `GET` | `/` | Sirve `ganesha/web/index.html` | HTML |
+| `GET` | `/ganesha.svg` | Isotipo oficial para el encabezado y el favicon | SVG |
 | `GET` | `/style.css`, `/script.js` | Archivos del frontend ciudadano | CSS / JS |
 | `POST` | `/chat` | Carga catálogo, detecta emergencia/alcance, extrae hechos, pregunta una cosa por turno y guarda si está listo; devuelve el código de seguimiento | JSON |
 | `GET` | `/docs` | Swagger UI automática de FastAPI | HTML |
@@ -1058,6 +1065,7 @@ Todos los endpoints `/api/admin/*` requieren `X-Funcionario-Id` de un funcionari
 | POST | `/api/admin/reportes/{id}/asignar` | Asigna un funcionario existente |
 | POST | `/api/admin/reportes/{id}/estado` | Cambia estado con transiciones válidas e inserta historial |
 | GET | `/api/admin/dashboard` | KPIs, gráficos, carga por funcionario y puntos del mapa |
+| GET | `/ganesha.svg` | Isotipo oficial para las páginas administrativas |
 | WebSocket | `/ws/reportes` | Snapshot inicial y actualizaciones de reportes/estados |
 | GET | `/`, `/geoportal/`, `/dashboard/` | Archivos estáticos de `admisha/web/` |
 
@@ -1099,6 +1107,7 @@ El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `catego
 |--------|------|-------------|
 | GET | `/api/publico/panel` | KPIs, mapa, gráficos y solventados recientes; acepta `categoria`, `estado`, `desde`, `hasta` |
 | GET | `/api/publico/catalogo` | Nombres de categorías para el filtro |
+| GET | `/ganesha.svg` | Isotipo oficial para el portal público |
 | POST | `/api/publico/consulta` | Consulta por `codigo` + `cedula_ultimos4`; devuelve estado, categoría, subcategoría, urgencia, ubicación, fecha, descripción e historial sin funcionario |
 | GET | `/`, `/consulta/` | Archivos estáticos de `viewesha/web/` |
 

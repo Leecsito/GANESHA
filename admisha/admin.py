@@ -14,6 +14,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 from pydantic import BaseModel
@@ -24,6 +25,12 @@ BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 
 app = FastAPI(title="GANESHA Admin")
+
+
+@app.get("/ganesha.svg", include_in_schema=False)
+def logo_ganesha():
+    """Sirve el isotipo oficial para el login, el geoportal y el dashboard."""
+    return FileResponse(BASE_DIR / "ganesha.svg", media_type="image/svg+xml")
 
 TRANSICIONES = {
     "pendiente": {"en atencion"},

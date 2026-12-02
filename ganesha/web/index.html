@@ -4,19 +4,25 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>GANESHA · Ciudadano</title>
+  <link rel="icon" type="image/svg+xml" href="/ganesha.svg">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
-    <h1>GANESHA · Ciudadano</h1>
-    <div class="controls">
-      <select id="model" aria-label="Modelo">
-        <option value="qwen2.5:3b">qwen2.5:3b</option>
-        <option value="llama3.2">llama3.2</option>
-        <option value="qwen2.5:1.5b">qwen2.5:1.5b</option>
-      </select>
-      <button id="clear" type="button">Limpiar chat</button>
+    <div class="header-inner">
+      <div class="header-brand">
+        <img class="brand-logo" src="/ganesha.svg" alt="">
+        <h1>GANESHA <span>Ciudadano</span></h1>
+      </div>
+      <div class="controls">
+        <select id="model" aria-label="Modelo">
+          <option value="qwen2.5:3b">qwen2.5:3b</option>
+          <option value="llama3.2">llama3.2</option>
+          <option value="qwen2.5:1.5b">qwen2.5:1.5b</option>
+        </select>
+        <button id="clear" type="button">Limpiar chat</button>
+      </div>
     </div>
   </header>
 

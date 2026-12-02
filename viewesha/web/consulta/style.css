@@ -9,9 +9,9 @@
   border: 1px solid var(--public-line);
   border-radius: 18px;
   background:
-    radial-gradient(circle at 92% 18%, rgba(20, 102, 232, 0.12), transparent 34%),
-    linear-gradient(135deg, #ffffff 0%, #f7faff 100%);
-  box-shadow: 0 14px 38px rgba(18, 47, 92, 0.07);
+    radial-gradient(circle at 92% 18%, rgba(194, 62, 115, 0.12), transparent 34%),
+    linear-gradient(135deg, #ffffff 0%, #FFF0F8 100%);
+  box-shadow: 0 14px 38px rgba(29, 53, 109, 0.07);
 }
 
 .consulta-hero h1 {
@@ -25,7 +25,7 @@
 .consulta-hero p:last-child {
   max-width: 680px;
   margin: 12px 0 0;
-  color: #475467;
+  color: #4E3B59;
   font-size: 14px;
 }
 
@@ -35,7 +35,7 @@
   border: 1px solid var(--public-line);
   border-radius: 16px;
   background: #fff;
-  box-shadow: 0 12px 30px rgba(18, 47, 92, 0.06);
+  box-shadow: 0 12px 30px rgba(29, 53, 109, 0.06);
 }
 
 .consulta-card form {
@@ -45,7 +45,7 @@
 
 .consulta-card label {
   margin-top: 8px;
-  color: #344054;
+  color: #3A2A44;
   font-size: 12px;
   font-weight: 750;
 }
@@ -72,7 +72,7 @@
 
 .consulta-card input:focus {
   border-color: var(--public-blue);
-  box-shadow: 0 0 0 3px rgba(20, 102, 232, 0.12);
+  box-shadow: 0 0 0 3px rgba(194, 62, 115, 0.12);
 }
 
 .consulta-card button {
@@ -88,7 +88,7 @@
   cursor: pointer;
 }
 
-.consulta-card button:hover:not(:disabled) { background: #0c4fbd; }
+.consulta-card button:hover:not(:disabled) { background: #86396E; }
 .consulta-card button:disabled { opacity: .6; cursor: wait; }
 
 .consulta-error {
@@ -101,7 +101,7 @@
 .consulta-help {
   margin: 18px 0 0;
   padding-top: 14px;
-  border-top: 1px solid #eef2f8;
+  border-top: 1px solid #F5E5F0;
   color: var(--public-muted);
   font-size: 11.5px;
   line-height: 1.55;
@@ -114,7 +114,7 @@
   border: 1px solid var(--public-line);
   border-radius: 16px;
   background: #fff;
-  box-shadow: 0 12px 30px rgba(18, 47, 92, 0.06);
+  box-shadow: 0 12px 30px rgba(29, 53, 109, 0.06);
 }
 
 .resultado[hidden],
@@ -126,7 +126,7 @@
   justify-content: space-between;
   gap: 14px;
   padding-bottom: 16px;
-  border-bottom: 1px solid #eef2f8;
+  border-bottom: 1px solid #F5E5F0;
 }
 
 .resultado-head h2 {
@@ -144,9 +144,9 @@
   font-weight: 750;
 }
 
-.estado-pill.pendiente { color: #6d28d9; background: #f5f3ff; }
-.estado-pill.en-atencion { color: #0369a1; background: #f0f9ff; }
-.estado-pill.cerrada { color: #0f766e; background: #f0fdfa; }
+.estado-pill.pendiente { color: #52366F; background: #F1E8F8; }
+.estado-pill.en-atencion { color: #1D356D; background: #E8EDF9; }
+.estado-pill.cerrada { color: #0F6B4F; background: #E7F7F0; }
 
 .resultado-meta {
   display: grid;
@@ -160,7 +160,7 @@
 .resultado-meta span {
   display: block;
   margin-bottom: 3px;
-  color: #98a2b3;
+  color: #9B86A4;
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: .3px;
@@ -168,7 +168,7 @@
 }
 
 .resultado-meta strong {
-  color: #344054;
+  color: #3A2A44;
   font-size: 13px;
   font-weight: 650;
   word-break: break-word;
@@ -177,12 +177,12 @@
 .resultado-section {
   margin-top: 20px;
   padding-top: 16px;
-  border-top: 1px solid #eef2f8;
+  border-top: 1px solid #F5E5F0;
 }
 
 .resultado-section h3 {
   margin: 0 0 8px;
-  color: #344054;
+  color: #3A2A44;
   font-size: 12px;
   letter-spacing: .5px;
   text-transform: uppercase;
@@ -190,7 +190,7 @@
 
 .resultado-section p {
   margin: 0;
-  color: #344054;
+  color: #3A2A44;
   font-size: 13px;
   line-height: 1.65;
 }
@@ -215,7 +215,7 @@
   top: 14px;
   bottom: 0;
   width: 1px;
-  background: #e4ebf5;
+  background: #F1DCEA;
 }
 
 .timeline li:last-child::before { display: none; }
@@ -228,7 +228,7 @@
   height: 9px;
   margin-top: 5px;
   border-radius: 50%;
-  background: #98a2b3;
+  background: #9B86A4;
 }
 
 .timeline-dot.pendiente { background: var(--state-pending); }
@@ -236,11 +236,11 @@
 .timeline-dot.cerrada { background: var(--state-closed); }
 
 .timeline li div { display: flex; flex-direction: column; gap: 2px; }
-.timeline strong { color: #344054; font-size: 12.5px; }
+.timeline strong { color: #3A2A44; font-size: 12.5px; }
 .timeline span { color: var(--public-muted); font-size: 11px; }
 
 .no-encontrado {
-  color: #344054;
+  color: #3A2A44;
   font-size: 13px;
 }
 

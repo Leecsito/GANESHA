@@ -1,9 +1,9 @@
 // Dashboard administrativo: KPIs, gráficos y mapa de calor.
 const STORAGE_KEY = "ganesha_admin";
 const ESTADO_COLORS = {
-  pendiente: "#8b5cf6",
-  "en atencion": "#0ea5e9",
-  cerrada: "#0f766e",
+  pendiente: "#52366F",
+  "en atencion": "#1D356D",
+  cerrada: "#2F7D5A",
 };
 const ESTADO_LABEL = {
   pendiente: "Pendiente",
@@ -11,9 +11,9 @@ const ESTADO_LABEL = {
   cerrada: "Cerrada",
 };
 const URGENCIA_COLORS = {
-  alta: "#dc2626",
-  media: "#f59e0b",
-  baja: "#16a34a",
+  alta: "#C23E73",
+  media: "#B45309",
+  baja: "#2F7D5A",
 };
 
 let admin = null;
@@ -72,7 +72,7 @@ function iniciar(admin) {
       radius: 24,
       blur: 20,
       maxZoom: 17,
-      gradient: { 0.2: "#16a34a", 0.55: "#f59e0b", 1: "#dc2626" },
+      gradient: { 0.2: "#2F7D5A", 0.55: "#B45309", 1: "#C23E73" },
     }).addTo(map)
     : null;
 
@@ -80,7 +80,7 @@ function iniciar(admin) {
 
   if (typeof Chart !== "undefined") {
     Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-    Chart.defaults.color = "#667085";
+    Chart.defaults.color = "#6E5A78";
     Chart.defaults.plugins.legend.labels.boxWidth = 10;
     Chart.defaults.plugins.legend.labels.usePointStyle = true;
     charts.categoria = new Chart(document.getElementById("chart-categoria"), {
@@ -165,7 +165,7 @@ function iniciar(admin) {
     chart.data.datasets = [{
       label: "Reportes",
       data: filas.map((fila) => fila.total),
-      backgroundColor: "#1466e8",
+      backgroundColor: "#1D356D",
       borderRadius: 5,
       maxBarThickness: 18,
     }];
@@ -212,12 +212,12 @@ function iniciar(admin) {
     chart.data.datasets = [{
       label: "Reportes recibidos",
       data: filas.map((fila) => fila.total),
-      borderColor: "#1466e8",
-      backgroundColor: "rgba(20, 102, 232, 0.12)",
+      borderColor: "#C23E73",
+      backgroundColor: "rgba(194, 62, 115, 0.12)",
       fill: true,
       tension: 0.32,
       pointRadius: 3,
-      pointBackgroundColor: "#1466e8",
+      pointBackgroundColor: "#C23E73",
     }];
     chart.update();
   }
@@ -231,14 +231,14 @@ function iniciar(admin) {
       {
         label: "Abiertos",
         data: filas.map((fila) => fila.abiertos),
-        backgroundColor: "#0ea5e9",
+        backgroundColor: "#52366F",
         borderRadius: 4,
         maxBarThickness: 22,
       },
       {
         label: "Cerrados",
         data: filas.map((fila) => fila.cerrados),
-        backgroundColor: "#0f766e",
+        backgroundColor: "#2F7D5A",
         borderRadius: 4,
         maxBarThickness: 22,
       },
@@ -274,7 +274,7 @@ function iniciar(admin) {
         radius: 6,
         color: "#ffffff",
         weight: 1.5,
-        fillColor: URGENCIA_COLORS[punto.urgencia] || "#1466e8",
+        fillColor: URGENCIA_COLORS[punto.urgencia] || "#1D356D",
         fillOpacity: 0.9,
       })
         .bindPopup(`Urgencia: ${punto.urgencia}`)

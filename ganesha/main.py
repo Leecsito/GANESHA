@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 import psycopg
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -337,6 +337,12 @@ NUMEROS_TEXTO = {
 }
 
 app = FastAPI(title="GANESHA Ciudadano")
+
+
+@app.get("/ganesha.svg", include_in_schema=False)
+def logo_ganesha():
+    """Sirve el isotipo oficial para el encabezado y el favicon."""
+    return FileResponse(BASE_DIR / "ganesha.svg", media_type="image/svg+xml")
 
 
 class Message(BaseModel):

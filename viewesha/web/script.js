@@ -1,8 +1,8 @@
 // Portal público de transparencia: indicadores, mapa y gráficos agregados.
 const ESTADO_COLORS = {
-  pendiente: "#8b5cf6",
-  "en atencion": "#0ea5e9",
-  cerrada: "#0f766e",
+  pendiente: "#52366F",
+  "en atencion": "#1D356D",
+  cerrada: "#2F7D5A",
 };
 const ESTADO_LABEL = {
   pendiente: "Pendiente",
@@ -10,9 +10,9 @@ const ESTADO_LABEL = {
   cerrada: "Cerrada",
 };
 const URGENCIA_COLORS = {
-  alta: "#dc2626",
-  media: "#f59e0b",
-  baja: "#16a34a",
+  alta: "#C23E73",
+  media: "#B45309",
+  baja: "#2F7D5A",
 };
 
 function esc(valor) {
@@ -51,7 +51,7 @@ const charts = {};
 
 if (typeof Chart !== "undefined") {
   Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-  Chart.defaults.color = "#667085";
+  Chart.defaults.color = "#6E5A78";
   Chart.defaults.plugins.legend.labels.boxWidth = 10;
   Chart.defaults.plugins.legend.labels.usePointStyle = true;
 
@@ -147,7 +147,7 @@ function pintarMapa(puntos) {
       radius: 8,
       color: "#ffffff",
       weight: 2,
-      fillColor: ESTADO_COLORS[punto.estado] || "#1466e8",
+      fillColor: ESTADO_COLORS[punto.estado] || "#1D356D",
       fillOpacity: 1,
     });
     marcador.bindPopup(`
@@ -178,7 +178,7 @@ function pintarCategoria(filas) {
   chart.data.datasets = [{
     label: "Reportes",
     data: filas.map((fila) => fila.total),
-    backgroundColor: "#1466e8",
+    backgroundColor: "#1D356D",
     borderRadius: 5,
     maxBarThickness: 18,
   }];
@@ -211,8 +211,8 @@ function pintarEvolucion(filas) {
     {
       label: "Recibidos",
       data: filas.map((fila) => fila.recibidos),
-      borderColor: "#1466e8",
-      backgroundColor: "rgba(20, 102, 232, 0.12)",
+      borderColor: "#C23E73",
+      backgroundColor: "rgba(194, 62, 115, 0.12)",
       fill: true,
       tension: 0.3,
       pointRadius: 3,
@@ -220,8 +220,8 @@ function pintarEvolucion(filas) {
     {
       label: "Solventados",
       data: filas.map((fila) => fila.solventados),
-      borderColor: "#0f766e",
-      backgroundColor: "rgba(15, 118, 110, 0.10)",
+      borderColor: "#2F7D5A",
+      backgroundColor: "rgba(47, 125, 90, 0.10)",
       fill: true,
       tension: 0.3,
       pointRadius: 3,
@@ -238,7 +238,7 @@ function pintarResolucion(filas) {
   chart.data.datasets = [{
     label: "Horas promedio",
     data: filas.map((fila) => fila.horas),
-    backgroundColor: "#0f766e",
+    backgroundColor: "#52366F",
     borderRadius: 5,
     maxBarThickness: 18,
   }];

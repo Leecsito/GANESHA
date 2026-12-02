@@ -1,12 +1,12 @@
 :root {
-  --navy: #0b1f3a;
-  --blue: #1466e8;
-  --blue-dark: #0c4fbd;
-  --sky: #eaf2ff;
-  --text: #172033;
-  --muted: #667085;
-  --line: #d9e2f2;
-  --danger: #b42318;
+  --navy: #1D356D;
+  --blue: #C23E73;
+  --blue-dark: #86396E;
+  --sky: #FFE4F6;
+  --text: #251A2E;
+  --muted: #6E5A78;
+  --line: #EAD6E7;
+  --danger: #B42318;
   --white: #ffffff;
 }
 
@@ -18,9 +18,9 @@ body {
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--text);
   background:
-    radial-gradient(circle at 8% 8%, #dbe9ff 0, transparent 32%),
-    radial-gradient(circle at 95% 90%, #dfe9ff 0, transparent 30%),
-    #f5f8ff;
+    radial-gradient(circle at 8% 8%, #FFE4F6 0, transparent 32%),
+    radial-gradient(circle at 95% 90%, rgba(194, 62, 115, 0.12) 0, transparent 30%),
+    #FFF8FC;
   display: grid;
   place-items: center;
   padding: 28px;
@@ -35,7 +35,7 @@ body {
   border: 1px solid var(--line);
   border-radius: 24px;
   overflow: hidden;
-  box-shadow: 0 24px 70px rgba(18, 47, 92, 0.14);
+  box-shadow: 0 24px 70px rgba(29, 53, 109, 0.14);
 }
 
 .login-brand {
@@ -43,8 +43,8 @@ body {
   padding: 54px 52px;
   color: #fff;
   background:
-    linear-gradient(145deg, rgba(9, 30, 61, 0.95), rgba(13, 62, 128, 0.92)),
-    radial-gradient(circle at 80% 0%, #2c7bff 0, transparent 45%);
+    linear-gradient(145deg, rgba(29, 53, 109, 0.98), rgba(82, 54, 111, 0.95)),
+    radial-gradient(circle at 80% 0%, #C23E73 0, transparent 45%);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -59,17 +59,13 @@ body {
   pointer-events: none;
 }
 
-.brand-mark {
-  width: 58px;
-  height: 58px;
-  display: grid;
-  place-items: center;
-  border-radius: 16px;
-  background: #fff;
-  color: var(--navy);
-  font-size: 28px;
-  font-weight: 800;
-  letter-spacing: -1px;
+.brand-logo {
+  width: 68px;
+  height: 68px;
+  padding: 8px;
+  border-radius: 18px;
+  background: #FFE4F6;
+  object-fit: contain;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
@@ -79,7 +75,7 @@ body {
   font-weight: 700;
   letter-spacing: 1.8px;
   text-transform: uppercase;
-  color: #8fb7ff;
+  color: #F4C9E2;
 }
 
 .login-brand h1 {
@@ -92,7 +88,7 @@ body {
 .brand-copy {
   max-width: 380px;
   margin: 22px 0 0;
-  color: #c9dbf8;
+  color: #E3CADF;
   font-size: 15px;
   line-height: 1.65;
 }
@@ -102,7 +98,7 @@ body {
   align-items: center;
   gap: 9px;
   margin-top: 48px;
-  color: #b8d0f6;
+  color: #D9BFD3;
   font-size: 12px;
 }
 
@@ -141,7 +137,7 @@ label {
   margin: 0 0 7px;
   font-size: 13px;
   font-weight: 650;
-  color: #344054;
+  color: #4E3B59;
 }
 
 input {
@@ -150,7 +146,7 @@ input {
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fbfcff;
+  background: #FFF8FC;
   color: var(--text);
   font: inherit;
   font-size: 14px;
@@ -160,7 +156,7 @@ input {
 
 input:focus {
   border-color: var(--blue);
-  box-shadow: 0 0 0 4px rgba(20, 102, 232, 0.11);
+  box-shadow: 0 0 0 4px rgba(194, 62, 115, 0.12);
   background: #fff;
 }
 
@@ -192,15 +188,15 @@ button:disabled { opacity: .6; cursor: wait; }
 .demo-hint {
   margin: 26px 0 0;
   padding: 14px 16px;
-  border: 1px dashed #c8d6ee;
+  border: 1px dashed #E7BED9;
   border-radius: 10px;
-  background: #f8fbff;
-  color: #667085;
+  background: #FFF0F8;
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.7;
 }
 
-.demo-hint strong { color: #344054; font-weight: 650; }
+.demo-hint strong { color: #4E3B59; font-weight: 650; }
 
 @media (max-width: 760px) {
   body { padding: 14px; }

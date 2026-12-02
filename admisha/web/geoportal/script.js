@@ -34,10 +34,10 @@ function estadoClase(estado) {
 }
 
 function colorUrgencia(urgencia) {
-  if (urgencia === "alta") return "#dc2626";
-  if (urgencia === "media") return "#f59e0b";
-  if (urgencia === "baja") return "#16a34a";
-  return "#1466e8";
+  if (urgencia === "alta") return "#C23E73";
+  if (urgencia === "media") return "#B45309";
+  if (urgencia === "baja") return "#2F7D5A";
+  return "#1D356D";
 }
 
 function adminHeaders(extra = {}) {

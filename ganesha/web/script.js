@@ -149,7 +149,7 @@
             radius: 9,
             color: "#ffffff",
             weight: 2,
-            fillColor: "#2563eb",
+            fillColor: "#C23E73",
             fillOpacity: 1
           }).addTo(mapa);
         }
