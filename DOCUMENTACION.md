@@ -30,7 +30,7 @@
 | **Base de datos** | `psycopg[binary]` (psycopg 3) | Conexión e inserción parametrizada en PostgreSQL |
 | **Configuración** | `python-dotenv` | Carga de variables de entorno desde `.env` |
 | **Motor de IA** | Ollama (`/api/chat`) | Extracción de datos y generación de respuestas conversacionales |
-| **Modelo obligatorio** | `qwen2.5:3b` | Único modelo necesario para el funcionamiento mínimo; el selector admite otros opcionales |
+| **Modelo fijo del chat** | `qwen2.5:3b` | Único modelo usado por el frontend ciudadano; la API admite otro `model` si se invoca directamente |
 | **Frontend** | HTML5 + CSS3 + JavaScript vanilla + Leaflet + Chart.js | Chat ciudadano, login/geoportal/dashboard administrativo y portal público |
 | **Base de datos relacional** | PostgreSQL | Persistencia de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados |
 | **Control de versiones** | Git / GitHub | Repositorio `Leecsito/GANESHA` |
@@ -129,7 +129,7 @@ GANESHA/
 │                      Navegador (ganesha/web/)                       │
 │  - Historial de conversación en memoria (`history`)                │
 │  - Datos acumulados del reporte (`datos`)                          │
-│  - Selector de modelo / Limpiar chat                               │
+│  - Chat y nuevo reporte                                           │
 └───────────────────────────────┬────────────────────────────────────┘
                                 │ POST /chat
                                 │ { model, messages, datos }
@@ -651,6 +651,9 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | `reporteGuardado` | OBJECT \| NULL | Snapshot final recibido en `reporte_guardado`; alimenta la vista previa y la tarjeta de cierre |
 | `reporteSeleccionado` | TEXT \| NULL | Código del reporte activo en el historial lateral |
 | `reportesCompletos` | MAP | Snapshots completos de los reportes generados en esta sesión; se pierden al recargar |
+| `sesionCuenta` | OBJECT \| NULL | Token y datos del ciudadano autenticado; se guarda en `localStorage` |
+| `reportesCuenta` | ARRAY | Reportes cargados desde `/api/cuenta/reportes` cuando hay sesión |
+| `cargandoCuenta` | BOOLEAN | Indica que el historial de la cuenta está cargando |
 | `busy` | BOOLEAN | Bloquea envío, limpieza y cambio de modelo mientras hay una petición en vuelo |
 | `avisoTimer` | TIMER | Controla la desaparición del aviso de éxito a los 3 segundos |
 | `mapaCard` | ELEMENT \| NULL | Tarjeta de ubicación creada dinámicamente cuando `requiere_ubicacion = true` |
@@ -687,7 +690,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 8. **Vista previa:** panel derecho con el reporte en borrador o generado: categoría, subcategoría, urgencia, descripción, ubicación, coordenadas, código y datos del ciudadano. En el historial resumido no se muestran datos personales.
 9. **Historial:** columna izquierda con los reportes del ciudadano. Sin sesión usa `localStorage` (`ganesha_reportes_v1`) solo con código, categoría, subcategoría, urgencia y fecha. Con sesión consulta `GET /api/cuenta/reportes` y muestra los reportes de la cuenta.
 10. **Crear cuenta:** después de guardar un reporte, si no hay sesión, aparece una invitación para crear una cuenta con la cédula ya registrada y una contraseña de al menos 8 caracteres.
-11. **Iniciar sesión:** el bloque inferior del historial permite entrar con cédula y contraseña; el token se guarda en `localStorage` y se valida contra `X-Cuenta-Token`.
+11. **Iniciar sesión:** el área de usuario del header permite entrar con cédula y contraseña; el token se guarda en `localStorage` y se valida contra `X-Cuenta-Token`. Al iniciar sesión se cargan los reportes de la cuenta.
 12. **Tarjeta de ubicación:** se inserta debajo del mensaje cuando `requiere_ubicacion = true`; incluye buscador, mapa, GPS y confirmación.
 13. **Buscador:** consulta Nominatim con `q=<texto>, Riobamba, Ecuador`, `viewbox` de Riobamba y hasta 5 resultados.
 14. **Mapa:** el ciudadano toca el punto exacto; `datos.latitud` y `datos.longitud` se actualizan.
@@ -699,7 +702,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 
 | Elemento | Comportamiento |
 |----------|----------------|
-| Selector de modelo | Opciones `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b`; se deshabilita durante la petición |
+| Modelo fijo | El frontend usa `qwen2.5:3b`; no muestra selector de modelo |
 | Botón `Enviar` | Se deshabilita mientras `busy` es `true` |
 | Buscador de direcciones | Consulta Nominatim limitado a Riobamba y muestra hasta 5 resultados |
 | Resultados de búsqueda | Al hacer clic en uno, coloca el marcador y centra el mapa en ese punto |
@@ -710,12 +713,12 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | Barra de progreso | Solo una barra fina sobre el input; al 100 % muestra “Tu reporte ha sido registrado.” |
 | Historial lateral | Reportes locales o de la cuenta; los resúmenes locales no guardan datos personales |
 | Vista previa | Panel derecho con el reporte en borrador o generado y botón para copiar el código |
-| Cuenta ciudadana | Invitación después de guardar, login por cédula/contraseña y cierre de sesión |
+| Cuenta ciudadana | Área de usuario en el header: ingresar, nombre del ciudadano y salir; invitación después de guardar |
 | Código de seguimiento | Tarjeta posterior al cierre con el código, indicación de guardarlo y botón `Copiar` |
 | Avisos | Icono `✓` solo para éxito; `!` para errores o advertencias |
 | Burbujas | `textContent` en lugar de `innerHTML` para evitar inyección de HTML |
 | Responsive | Tres columnas en escritorio; historial y vista previa como paneles laterales por debajo de 980 px |
-| Accesibilidad | `aria-live="polite"` en mensajes y avisos, `aria-label` en el selector y la barra de progreso |
+| Accesibilidad | `aria-live="polite"` en mensajes y avisos, `aria-label` en la barra de progreso y en los paneles |
 
 > [!NOTE]
 > La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial de mensajes y los datos en curso. Sin sesión, el historial lateral solo conserva un resumen no sensible de los reportes generados (código, categoría, subcategoría, urgencia y fecha). Con sesión, los reportes se consultan desde PostgreSQL con el token de cuenta. La persistencia real está en PostgreSQL: `ciudadanos` y `reportes`. El geoportal y el dashboard del puerto 8001 y el portal público del puerto 8002 consultan las mismas tablas.
@@ -741,6 +744,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 15. **Persistencia transaccional:** `guardar_reporte()` reutiliza/crea ciudadano e inserta el reporte en `conn.transaction()` con parámetros `%s`. El reporte nace con `estado = 'pendiente'`, `funcionario_id = NULL`, `creado_en = NOW()` y un `codigo_seguimiento` único generado con `secrets`. El `id` numérico queda para uso interno.
 16. **Sin historial en el alta:** el chat no escribe en `historial_estados` porque `funcionario_id` es `NOT NULL`.
 17. **Privacidad pública:** `viewesha` solo lee y nunca devuelve cédula, nombre, contactos, ids numéricos, funcionario ni descripción completa en el panel. La consulta por código + últimos 4 de cédula sí muestra la descripción solo al dueño del reporte.
+18. **Cuenta ciudadana opcional:** después de guardar se ofrece crear una cuenta con la cédula ya registrada y una contraseña. Se almacena PBKDF2-SHA256 con sal; el login devuelve un token en memoria que permite consultar solo los reportes del propio ciudadano.
 
 ---
 
@@ -753,7 +757,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | Python | 3.10 o superior (el código usa `str \| None` y `list[...]`) |
 | PostgreSQL | 13 o superior, con una base de datos llamada `ganesha` |
 | Ollama | 0.5 o superior, instalado y en ejecución en `http://127.0.0.1:11434` |
-| Modelo | `qwen2.5:3b` descargado (**obligatorio**); los demás modelos del selector son opcionales |
+| Modelo | `qwen2.5:3b` descargado (**obligatorio**); el frontend no ofrece otros modelos |
 | Internet | Necesario para cargar los mapas y gráficos (Leaflet/OpenStreetMap, markercluster, heat y Chart.js) del chat, geoportal, dashboard y portal público; la geocodificación inversa es opcional |
 
 ### B. Preparación del entorno
@@ -866,7 +870,7 @@ DB_PASSWORD=tu_contraseña_de_postgres
 
 | Modelo | ¿Obligatorio? | Tamaño aprox. | Uso |
 |--------|---------------|---------------|-----|
-| `qwen2.5:3b` | **Sí** | ~1.9 GB | Modelo por defecto del backend y primera opción del selector |
+| `qwen2.5:3b` | **Sí** | ~1.9 GB | Modelo fijo del chat ciudadano |
 
 ```bash
 # Verificar que Ollama está instalado
@@ -882,9 +886,9 @@ ollama pull qwen2.5:3b
 > [!NOTE]
 > El proyecto usa salida estructurada (`format` con JSON Schema). Se recomienda **Ollama 0.5 o superior**; las versiones actuales ya lo incluyen.
 
-#### Modelos opcionales del selector
+#### Otros modelos para llamadas directas a la API
 
-El frontend ofrece dos modelos adicionales. Solo hay que descargarlos si se van a elegir en el selector:
+El frontend ciudadano usa siempre `qwen2.5:3b`. La API acepta un `model` distinto si se invoca directamente, pero esos modelos no se ofrecen en la interfaz:
 
 | Modelo | ¿Obligatorio? | Tamaño aprox. | Recomendación |
 |--------|---------------|---------------|---------------|
@@ -900,7 +904,7 @@ ollama list
 ```
 
 > [!IMPORTANT]
-> Si se elige en el selector un modelo que no está descargado, Ollama devuelve un error de modelo no encontrado y el backend responde `502`. Para el funcionamiento mínimo basta con `qwen2.5:3b`.
+> Si se invoca la API con un modelo que no está descargado, Ollama devuelve un error de modelo no encontrado y el backend responde `502`. Para el funcionamiento del frontend basta con `qwen2.5:3b`.
 
 #### Requisitos de hardware
 
@@ -956,7 +960,7 @@ http://127.0.0.1:8002/docs
 
 ### F. Uso del chat
 
-1. Elegir el modelo en el selector superior (debe existir en `ollama list`).
+1. El chat usa siempre `qwen2.5:3b`; no hay selector de modelo.
 2. Describir el problema con palabras: qué pasa y dónde. El chat hará una o dos preguntas de contexto y **nunca** pedirá categoría, subcategoría ni nivel de urgencia. Ejemplo: `Hay un bache grande en la Av. Daniel León Borja frente al Terminal. No hay heridos. Me llamo Ana Pérez y mi cédula es 0100000090.`
 3. El panel inferior muestra un resumen natural: nombre/cédula/contacto, problema, ubicación, desde cuándo, afectados, personas vulnerables, peligro y punto marcado.
 4. Cuando el chat pida la ubicación, aparecerá una tarjeta. Busca la dirección, toca el mapa o pulsa **📍 Usar mi ubicación**; luego **✓ Confirmar ubicación**.
@@ -1004,8 +1008,8 @@ curl -X POST http://127.0.0.1:8000/chat \
 | Migración de código | `db/migracion_codigo_seguimiento.sql` | - | Columna nullable + único, relleno aleatorio y `SET NOT NULL` |
 | Migración de cuenta | `db/migracion_cuenta_ciudadano.sql` | - | Agrega `ciudadanos.password_hash` nullable |
 | Token de cuenta | `ganesha/main.py` | `8` h | Token en memoria, con renovación por uso |
-| Modelo por defecto | `ganesha/main.py` / frontend | `qwen2.5:3b` | Modelo usado si el cliente no envía otro |
-| Modelos del selector | `ganesha/web/index.html` | `qwen2.5:3b`, `llama3.2`, `qwen2.5:1.5b` | Deben existir en Ollama para funcionar |
+| Modelo fijo | `ganesha/web/script.js` | `qwen2.5:3b` | Modelo que envía el frontend en cada petición |
+| Otros modelos API | `ganesha/main.py` | — | Solo si se invoca `/chat` directamente con otro `model` |
 | `WEB_DIR` | `ganesha/main.py`, `admisha/admin.py`, `viewesha/viewesha.py` | `BASE_DIR / "web"` | Carpeta estática de cada app |
 | Intervalo WebSocket | `admisha/admin.py` | `3` s | Consulta de reportes nuevos o modificados |
 | Límite "Mi reporte" | `viewesha/viewesha.py` | `8` intentos / `600` s | Límite en memoria por IP |

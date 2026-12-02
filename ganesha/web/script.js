@@ -19,9 +19,7 @@ const avisoEl = document.getElementById("aviso");
 const form = document.getElementById("form");
 const input = document.getElementById("input");
 const sendBtn = document.getElementById("send");
-const modelEl = document.getElementById("model");
 const newReportBtn = document.getElementById("new-report");
-const chatTitleEl = document.getElementById("chat-title");
 const progressBarEl = document.getElementById("progress-bar");
 const progressTrackEl = document.getElementById("progress-track");
 const progressStatusEl = document.getElementById("progress-status");
@@ -36,7 +34,7 @@ const toggleRightBtn = document.getElementById("toggle-right");
 const closeHistoryBtn = document.getElementById("close-history");
 const closePreviewBtn = document.getElementById("close-preview");
 const appShell = document.querySelector(".app-shell");
-const cuentaBox = document.getElementById("cuenta-box");
+const cuentaArea = document.getElementById("cuenta-area");
 const cuentaDialog = document.getElementById("cuenta-dialog");
 const cuentaForm = document.getElementById("cuenta-form");
 const cuentaTitulo = document.getElementById("cuenta-title");
@@ -58,6 +56,7 @@ let mapaInput = null;
 let mapaResultados = null;
 
 const SALUDO = "Hola. Soy GANESHA. Cuéntame con tus palabras qué está pasando y dónde ocurre. No necesitas conocer categorías ni niveles de urgencia; si falta algo, te haré una o dos preguntas.";
+const MODELO = "qwen2.5:3b";
 
 function datosVacios() {
   return {
@@ -276,39 +275,46 @@ function cerrarSesionCuenta() {
       headers: { "X-Cuenta-Token": token }
     }).catch(() => {});
   }
-  renderCuentaBox();
+  renderCuentaArea();
   renderHistorial();
 }
 
-function renderCuentaBox() {
-  cuentaBox.innerHTML = "";
+function renderCuentaArea() {
+  cuentaArea.innerHTML = "";
 
   if (sesionCuenta) {
-    const nombre = document.createElement("strong");
-    nombre.textContent = sesionCuenta.ciudadano.nombre || "Ciudadano";
+    const nombre = sesionCuenta.ciudadano.nombre || "Ciudadano";
+    const avatar = document.createElement("span");
+    avatar.className = "user-avatar";
+    avatar.textContent = nombre
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((parte) => parte[0])
+      .join("")
+      .toUpperCase() || "?";
+    avatar.setAttribute("aria-hidden", "true");
 
-    const fila = document.createElement("div");
-    fila.className = "cuenta-session";
-    const cedula = document.createElement("span");
-    cedula.textContent = `Cédula ${sesionCuenta.ciudadano.cedula}`;
+    const nombreEl = document.createElement("span");
+    nombreEl.className = "user-name";
+    nombreEl.textContent = nombre;
+
     const salir = document.createElement("button");
     salir.type = "button";
-    salir.className = "cuenta-secondary";
+    salir.className = "user-logout";
     salir.textContent = "Salir";
     salir.addEventListener("click", cerrarSesionCuenta);
-    fila.append(cedula, salir);
-    cuentaBox.append(nombre, fila);
+
+    cuentaArea.append(avatar, nombreEl, salir);
     return;
   }
 
-  const texto = document.createElement("p");
-  texto.textContent = "Guarda tus reportes y consúltalos cuando quieras.";
   const abrir = document.createElement("button");
   abrir.type = "button";
-  abrir.className = "cuenta-login";
-  abrir.textContent = "Iniciar sesión";
+  abrir.className = "user-login";
+  abrir.textContent = "Ingresar";
   abrir.addEventListener("click", () => abrirCuenta("login"));
-  cuentaBox.append(texto, abrir);
+  cuentaArea.appendChild(abrir);
 }
 
 function abrirCuenta(modo, cedula = "") {
@@ -359,7 +365,7 @@ async function cargarReportesCuenta() {
       sesionCuenta.ciudadano = data.ciudadano;
       guardarSesionCuenta(sesionCuenta);
     }
-    renderCuentaBox();
+    renderCuentaArea();
   } catch (error) {
     mostrarAviso(error instanceof TypeError ? "No se pudo conectar con el servidor." : error.message, "error");
   } finally {
@@ -568,18 +574,6 @@ function renderPreview(reporte, opciones = {}) {
   }
 }
 
-function actualizarTitulo() {
-  if (reporteGuardado) {
-    chatTitleEl.textContent = "Reporte generado";
-  } else if (datos.subcategoria) {
-    chatTitleEl.textContent = datos.subcategoria;
-  } else if ((datos.hechos || []).length) {
-    chatTitleEl.textContent = "Reporte en preparación";
-  } else {
-    chatTitleEl.textContent = "Nuevo reporte";
-  }
-}
-
 function actualizarDatos() {
   const sinDatos = !(datos.hechos || []).length
     && !datos.descripcion
@@ -596,8 +590,6 @@ function actualizarDatos() {
   } else {
     renderPreview(null);
   }
-
-  actualizarTitulo();
 }
 
 /* =========================================================
@@ -849,7 +841,6 @@ function setBusy(value) {
   busy = value;
   sendBtn.disabled = value;
   newReportBtn.disabled = value;
-  modelEl.disabled = value;
   if (geoBtn) geoBtn.disabled = value;
   if (confirmarBtn) confirmarBtn.disabled = value || datos.latitud == null;
 }
@@ -993,7 +984,7 @@ async function enviarTexto(texto, evento = null) {
     actualizarDatos();
   }
 
-  const model = modelEl.value;
+  const model = MODELO;
   reporteSeleccionado = null;
   renderHistorial();
   setBusy(true);
@@ -1129,7 +1120,7 @@ cuentaForm.addEventListener("submit", async (event) => {
     }
 
     guardarSesionCuenta({ token: data.token, ciudadano: data.ciudadano });
-    renderCuentaBox();
+    renderCuentaArea();
     cerrarCuenta();
     document.querySelector(".cuenta-invite")?.remove();
     mostrarAviso(modoCuenta === "crear" ? "Cuenta creada. Tus reportes quedan guardados." : "Sesión iniciada.");
@@ -1155,7 +1146,7 @@ window.addEventListener("resize", () => {
 
 actualizarBotonesPaneles();
 cargarSesionCuenta();
-renderCuentaBox();
+renderCuentaArea();
 iniciarChat();
 if (sesionCuenta) cargarReportesCuenta();
 input.focus();
