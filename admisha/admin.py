@@ -572,6 +572,9 @@ def dashboard_admin(
                 "urgencia": reporte["urgencia"],
                 "estado": reporte["estado"],
                 "creado_en": reporte["creado_en"],
+                "cerrado_en": reporte["cerrado_en"],
+                "funcionario_id": reporte["funcionario_id"],
+                "funcionario": reporte["funcionario"],
                 "fecha": reporte["fecha"],
                 "hora": _hora_creado(reporte["creado_en"]),
             }

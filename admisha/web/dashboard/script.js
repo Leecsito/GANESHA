@@ -7,8 +7,24 @@ const RIOBAMBA_BOUNDS = [[-1.715, -78.710], [-1.625, -78.600]];
 const TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 const DIA_MS = 24 * 60 * 60 * 1000;
+const DIAS_ATRASO = 7;
+const DIAS_ANTIGUEDAD_EXTENDIDA = 30;
+const GRID_ZONA = 0.0045;
+const DIAS_TENDENCIA_DIARIA = 14;
 const HOUR_LABELS = Array.from({ length: 24 }, (_, hora) => `${String(hora).padStart(2, "0")}:00`);
 const PESO_URGENCIA = { alta: 1, media: 0.6, baja: 0.3 };
+const RANGO_FECHA_LABELS = {
+  "7": "Últimos 7 días",
+  "30": "Últimos 30 días",
+  mes: "Este mes",
+  trimestre: "Este trimestre",
+  todo: "Todo el período",
+};
+const ANTIGUEDAD_LABELS = {
+  "": "Todos",
+  "7": "Abiertos más de 7 días",
+  "30": "Abiertos más de 30 días",
+};
 const CATEGORY_COLORS = [
   "#1D356D", "#86396E", "#C23E73", "#52366F", "#3B5BA9", "#2F7D5A",
   "#B45309", "#9F1239", "#6B7A90", "#A05A87", "#4C6FFF", "#C98A2E",
@@ -33,6 +49,7 @@ const URGENCIA_META = {
 
 const state = {
   catalogo: [],
+  funcionarios: [],
   reportes: [],
   filtrados: [],
   cargado: false,
@@ -41,6 +58,7 @@ const state = {
   map: null,
   heat: null,
   exportando: false,
+  exportModo: "interno",
   exportCharts: [],
   exportMap: null,
 };
@@ -57,15 +75,17 @@ if (sesion && sesion.funcionario) {
 
 function filtrosVacios() {
   return {
-    buscar: "",
     desde: "",
     hasta: "",
+    rangoFecha: "todo",
     horaDesde: 0,
     horaHasta: 24,
     categoria: "",
+    subcategoria: "",
     urgencia: "",
     estado: "",
-    ciudadano: "",
+    funcionario: "",
+    antiguedad: "",
   };
 }
 
@@ -114,6 +134,18 @@ function fechaUTC(fecha) {
   return Date.UTC(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3]));
 }
 
+function fechaHoraUTC(valor) {
+  const partes = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(valor || ""));
+  if (!partes) return NaN;
+  return Date.UTC(
+    Number(partes[1]),
+    Number(partes[2]) - 1,
+    Number(partes[3]),
+    Number(partes[4]),
+    Number(partes[5])
+  );
+}
+
 function isoUTC(ms) {
   const fecha = new Date(ms);
   const mes = String(fecha.getUTCMonth() + 1).padStart(2, "0");
@@ -129,6 +161,11 @@ function fechaCorta(fecha) {
 function fechaNumerica(fecha) {
   const partes = String(fecha || "").split("-");
   return partes.length === 3 ? `${partes[2]}/${partes[1]}/${partes[0]}` : "—";
+}
+
+function sumarDiasISO(fecha, dias) {
+  const base = fechaUTC(fecha);
+  return Number.isFinite(base) ? isoUTC(base + dias * DIA_MS) : "";
 }
 
 function diasEntre(desde, hasta) {
@@ -210,6 +247,28 @@ function estadoInfo(estado) {
   return ESTADO_META[estado] || { label: estado || "—", className: "" };
 }
 
+function diasEspera(reporte) {
+  const fecha = String(reporte.creado_en || reporte.fecha || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return 0;
+  const hoy = fechaUTC(fechaEcuadorISO());
+  const creado = fechaUTC(fecha);
+  if (!Number.isFinite(hoy) || !Number.isFinite(creado)) return 0;
+  return Math.max(0, Math.round((hoy - creado) / DIA_MS));
+}
+
+function diasResolucion(reporte) {
+  const inicio = fechaHoraUTC(reporte.creado_en);
+  const fin = fechaHoraUTC(reporte.cerrado_en);
+  if (!Number.isFinite(inicio) || !Number.isFinite(fin) || fin < inicio) return null;
+  return (fin - inicio) / DIA_MS;
+}
+
+function textoDias(valor) {
+  if (!Number.isFinite(valor)) return "Sin datos";
+  const redondeado = Math.round(valor * 10) / 10;
+  return `${numero(redondeado)} ${redondeado === 1 ? "día" : "días"}`;
+}
+
 /* ------------------------------------------------------------------ */
 /* Arranque                                                            */
 /* ------------------------------------------------------------------ */
@@ -219,6 +278,7 @@ function iniciar(sesion) {
   iniciarMapa();
   iniciarGraficos();
   actualizarEtiquetasHora(0, 24);
+  pintarChipsFecha("todo");
   cargarCatalogo();
   cargarDashboard();
 
@@ -240,9 +300,12 @@ async function cargarCatalogo() {
     if (!respuesta.ok) return;
     const data = await respuesta.json();
     state.catalogo = Array.isArray(data.categorias) ? data.categorias : [];
+    state.funcionarios = Array.isArray(data.funcionarios) ? data.funcionarios : [];
     pintarCategorias();
+    pintarSubcategorias();
+    pintarFuncionarios();
   } catch {
-    // El filtro de categoría conserva únicamente "Todas" si el catálogo no responde.
+    // Los filtros conservan sus opciones básicas si el catálogo no responde.
   }
 }
 
@@ -263,7 +326,6 @@ async function cargarDashboard() {
     }
     state.reportes = Array.isArray(data.reportes) ? data.reportes : [];
     state.cargado = true;
-    pintarCiudadanos();
     aplicarFiltros();
   } catch (error) {
     errorEl.textContent =
@@ -276,6 +338,9 @@ async function cargarDashboard() {
         el(id).textContent = "—";
       }
     );
+    el("res-tiempo").textContent = "Sin datos";
+    el("res-atrasados").textContent = "0";
+    el("res-cierre").textContent = "0%";
   }
 }
 
@@ -284,12 +349,11 @@ async function cargarDashboard() {
 /* ------------------------------------------------------------------ */
 
 function conectarEventos() {
-  const buscador = el("filtro-buscar");
-  const aplicarBusqueda = debounce(() => {
-    state.filtros.buscar = buscador.value;
-    aplicarFiltros();
-  }, 180);
-  buscador.addEventListener("input", aplicarBusqueda);
+  el("filtro-fecha").addEventListener("click", (evento) => {
+    const boton = evento.target.closest("button[data-rango]");
+    if (!boton) return;
+    aplicarAtajoFecha(boton.dataset.rango);
+  });
 
   const fechaDesde = el("fecha-desde");
   const fechaHasta = el("fecha-hasta");
@@ -304,6 +368,8 @@ function conectarEventos() {
     }
     state.filtros.desde = desde;
     state.filtros.hasta = hasta;
+    state.filtros.rangoFecha = !desde && !hasta ? "todo" : "";
+    pintarChipsFecha(state.filtros.rangoFecha);
     aplicarFiltros();
   };
   fechaDesde.addEventListener("change", cambiarFechas);
@@ -332,7 +398,17 @@ function conectarEventos() {
     const boton = evento.target.closest("button[data-value]");
     if (!boton) return;
     state.filtros.categoria = boton.dataset.value;
+    state.filtros.subcategoria = "";
     marcarChips("filtro-categoria", state.filtros.categoria);
+    pintarSubcategorias();
+    aplicarFiltros();
+  });
+
+  el("filtro-subcategoria").addEventListener("click", (evento) => {
+    const boton = evento.target.closest("button[data-value]");
+    if (!boton) return;
+    state.filtros.subcategoria = boton.dataset.value;
+    marcarChips("filtro-subcategoria", state.filtros.subcategoria);
     aplicarFiltros();
   });
 
@@ -352,8 +428,16 @@ function conectarEventos() {
     aplicarFiltros();
   });
 
-  el("filtro-ciudadano").addEventListener("change", (evento) => {
-    state.filtros.ciudadano = evento.target.value;
+  el("filtro-antiguedad").addEventListener("click", (evento) => {
+    const boton = evento.target.closest("button[data-value]");
+    if (!boton) return;
+    state.filtros.antiguedad = boton.dataset.value;
+    marcarChips("filtro-antiguedad", state.filtros.antiguedad);
+    aplicarFiltros();
+  });
+
+  el("filtro-funcionario").addEventListener("change", (evento) => {
+    state.filtros.funcionario = evento.target.value;
     aplicarFiltros();
   });
 
@@ -374,13 +458,44 @@ function conectarEventos() {
     const opcion = evento.target.closest("[data-formato]");
     if (!opcion) return;
     alternarMenu(false);
-    exportar(opcion.dataset.formato);
+    exportar(opcion.dataset.modo, opcion.dataset.formato);
   });
   document.addEventListener("click", (evento) => {
     if (!evento.target.closest(".export-wrap")) alternarMenu(false);
   });
   document.addEventListener("keydown", (evento) => {
     if (evento.key === "Escape") alternarMenu(false);
+  });
+}
+
+function aplicarAtajoFecha(rango) {
+  const [desde, hasta] = rangoFechaAtajo(rango);
+  state.filtros.desde = desde;
+  state.filtros.hasta = hasta;
+  state.filtros.rangoFecha = rango;
+  el("fecha-desde").value = desde;
+  el("fecha-hasta").value = hasta;
+  pintarChipsFecha(rango);
+  aplicarFiltros();
+}
+
+function rangoFechaAtajo(rango) {
+  const hoy = fechaEcuadorISO();
+  if (rango === "7") return [sumarDiasISO(hoy, -6), hoy];
+  if (rango === "30") return [sumarDiasISO(hoy, -29), hoy];
+  if (rango === "mes") return [`${hoy.slice(0, 7)}-01`, hoy];
+  if (rango === "trimestre") {
+    const anio = Number(hoy.slice(0, 4));
+    const mes = Number(hoy.slice(5, 7));
+    const inicioMes = Math.floor((mes - 1) / 3) * 3 + 1;
+    return [`${anio}-${String(inicioMes).padStart(2, "0")}-01`, hoy];
+  }
+  return ["", ""];
+}
+
+function pintarChipsFecha(rango) {
+  el("filtro-fecha").querySelectorAll("button[data-rango]").forEach((boton) => {
+    boton.setAttribute("aria-pressed", String(boton.dataset.rango === rango));
   });
 }
 
@@ -416,6 +531,33 @@ function pintarCategorias() {
   });
 }
 
+function pintarSubcategorias() {
+  const grupo = el("grupo-subcategoria");
+  const contenedor = el("filtro-subcategoria");
+  const categoria = state.catalogo.find(
+    (item) => item && item.nombre === state.filtros.categoria
+  );
+  const subcategorias = categoria && Array.isArray(categoria.subcategorias)
+    ? categoria.subcategorias.filter(Boolean)
+    : [];
+
+  if (!state.filtros.categoria || !subcategorias.length) {
+    grupo.hidden = true;
+    contenedor.replaceChildren();
+    state.filtros.subcategoria = "";
+    return;
+  }
+
+  grupo.hidden = false;
+  contenedor.replaceChildren();
+  contenedor.append(botonChip("", "Todas", state.filtros.subcategoria === ""));
+  subcategorias.forEach((nombre) => {
+    contenedor.append(
+      botonChip(nombre, nombre, state.filtros.subcategoria === nombre)
+    );
+  });
+}
+
 function botonChip(valor, etiqueta, activo) {
   const boton = crear("button", "chip", etiqueta);
   boton.type = "button";
@@ -424,77 +566,69 @@ function botonChip(valor, etiqueta, activo) {
   return boton;
 }
 
-function pintarCiudadanos() {
-  const select = el("filtro-ciudadano");
-  const actual = state.filtros.ciudadano;
-  const ciudadanos = new Map();
-  state.reportes.forEach((reporte) => {
-    if (reporte.ciudadano_id === null || reporte.ciudadano_id === undefined) return;
-    if (!ciudadanos.has(String(reporte.ciudadano_id))) {
-      ciudadanos.set(String(reporte.ciudadano_id), reporte.ciudadano || "Sin nombre");
-    }
-  });
-  const opciones = [...ciudadanos.entries()].sort((a, b) => a[1].localeCompare(b[1], "es"));
-
+function pintarFuncionarios() {
+  const select = el("filtro-funcionario");
+  const actual = state.filtros.funcionario;
   select.replaceChildren();
-  const todas = crear("option", null, "Todos los ciudadanos");
-  todas.value = "";
-  select.append(todas);
-  opciones.forEach(([id, nombre]) => {
-    const opcion = crear("option", null, nombre);
-    opcion.value = id;
+
+  const todos = crear("option", null, "Todos");
+  todos.value = "";
+  const sinAsignar = crear("option", null, "Sin asignar");
+  sinAsignar.value = "sin";
+  select.append(todos, sinAsignar);
+
+  const ordenados = [...state.funcionarios]
+    .filter((funcionario) => funcionario && funcionario.id !== null && funcionario.id !== undefined)
+    .sort((a, b) => String(a.nombre || "").localeCompare(String(b.nombre || ""), "es"));
+
+  ordenados.forEach((funcionario) => {
+    const opcion = crear("option", null, funcionario.nombre || "Funcionario");
+    opcion.value = String(funcionario.id);
     select.append(opcion);
   });
-  select.value = ciudadanos.has(actual) ? actual : "";
+
+  const existe = [...select.options].some((opcion) => opcion.value === actual);
+  select.value = existe ? actual : "";
+  if (!existe) state.filtros.funcionario = "";
 }
 
 function limpiarTodo() {
   state.filtros = filtrosVacios();
-  el("filtro-buscar").value = "";
   el("fecha-desde").value = "";
   el("fecha-hasta").value = "";
   el("hora-desde").value = "0";
   el("hora-hasta").value = "24";
   actualizarEtiquetasHora(0, 24);
+  pintarChipsFecha("todo");
   marcarChips("filtro-categoria", "");
   marcarChips("filtro-urgencia", "");
   marcarChips("filtro-estado", "");
-  el("filtro-ciudadano").value = "";
+  marcarChips("filtro-antiguedad", "");
+  el("filtro-funcionario").value = "";
+  pintarSubcategorias();
   aplicarFiltros();
-  el("filtro-buscar").focus();
 }
 
 function hayFiltrosActivos() {
   const filtros = state.filtros;
   return Boolean(
-    filtros.buscar ||
     filtros.desde ||
     filtros.hasta ||
     filtros.horaDesde !== 0 ||
     filtros.horaHasta !== 24 ||
     filtros.categoria ||
+    filtros.subcategoria ||
     filtros.urgencia ||
     filtros.estado ||
-    filtros.ciudadano
+    filtros.funcionario ||
+    filtros.antiguedad
   );
 }
 
 function aplicarFiltros() {
   const filtros = state.filtros;
-  const consulta = normalizar(filtros.buscar);
 
   state.filtrados = state.reportes.filter((reporte) => {
-    if (consulta) {
-      const texto = normalizar(
-        [
-          reporte.codigo_seguimiento,
-          reporte.ciudadano,
-          reporte.ubicacion,
-          reporte.subcategoria,
-        ].join(" ")
-      );
-      if (!texto.includes(consulta)) return false;
-    }
     if (filtros.desde && String(reporte.fecha || "") < filtros.desde) return false;
     if (filtros.hasta && String(reporte.fecha || "") > filtros.hasta) return false;
 
@@ -504,9 +638,24 @@ function aplicarFiltros() {
       if (!(hora >= filtros.horaDesde && hora < filtros.horaHasta)) return false;
     }
     if (filtros.categoria && reporte.categoria !== filtros.categoria) return false;
+    if (filtros.subcategoria && reporte.subcategoria !== filtros.subcategoria) return false;
     if (filtros.urgencia && reporte.urgencia !== filtros.urgencia) return false;
     if (filtros.estado && reporte.estado !== filtros.estado) return false;
-    if (filtros.ciudadano && String(reporte.ciudadano_id) !== filtros.ciudadano) return false;
+
+    if (filtros.funcionario) {
+      const asignado = reporte.funcionario_id;
+      if (filtros.funcionario === "sin") {
+        if (asignado !== null && asignado !== undefined) return false;
+      } else if (String(asignado) !== filtros.funcionario) {
+        return false;
+      }
+    }
+
+    if (filtros.antiguedad) {
+      const umbral = filtros.antiguedad === "30" ? DIAS_ANTIGUEDAD_EXTENDIDA : DIAS_ATRASO;
+      if (reporte.estado === "cerrada" || diasEspera(reporte) <= umbral) return false;
+    }
+
     return true;
   });
 
@@ -535,7 +684,6 @@ function calcularMetricas(lista = state.filtrados) {
   const altaUrgencia = lista.filter(
     (reporte) => reporte.urgencia === "alta" && reporte.estado !== "cerrada"
   ).length;
-  const georreferenciados = lista.filter((reporte) => coordenadas(reporte)).length;
   const atendidasAcumuladas = lista.filter(
     (reporte) => reporte.estado === "en atencion" || reporte.estado === "cerrada"
   ).length;
@@ -546,6 +694,16 @@ function calcularMetricas(lista = state.filtrados) {
         : `nombre:${normalizar(reporte.ciudadano)}`
     )
   ).size;
+  const resoluciones = lista
+    .filter((reporte) => reporte.estado === "cerrada" && reporte.cerrado_en)
+    .map((reporte) => diasResolucion(reporte))
+    .filter((valor) => valor !== null);
+  const tiempoPromedio = resoluciones.length
+    ? resoluciones.reduce((acumulado, valor) => acumulado + valor, 0) / resoluciones.length
+    : null;
+  const atrasados = lista.filter(
+    (reporte) => reporte.estado !== "cerrada" && diasEspera(reporte) > DIAS_ATRASO
+  ).length;
 
   return {
     total,
@@ -553,9 +711,10 @@ function calcularMetricas(lista = state.filtrados) {
     enAtencion,
     cerradas,
     altaUrgencia,
-    georreferenciados,
     atendidasAcumuladas,
     ciudadanos,
+    tiempoPromedio,
+    atrasados,
   };
 }
 
@@ -669,31 +828,92 @@ function centrarMapa() {
 /* Datos de los gráficos                                               */
 /* ------------------------------------------------------------------ */
 
-function datosTendencia() {
-  const conteo = new Map();
-  state.filtrados.forEach((reporte) => {
-    if (!reporte.fecha) return;
-    conteo.set(reporte.fecha, (conteo.get(reporte.fecha) || 0) + 1);
-  });
-  if (!conteo.size) return { labels: [], values: [], dates: [] };
+function rangoTendencia() {
+  const filtros = state.filtros;
+  const fechasCreadas = state.filtrados
+    .map((reporte) => String(reporte.fecha || ""))
+    .filter((fecha) => /^\d{4}-\d{2}-\d{2}$/.test(fecha))
+    .sort();
+  const fechasCierre = state.filtrados
+    .map((reporte) => String(reporte.cerrado_en || "").slice(0, 10))
+    .filter((fecha) => /^\d{4}-\d{2}-\d{2}$/.test(fecha))
+    .sort();
 
-  const fechas = [...conteo.keys()].sort();
-  const inicio = fechaUTC(fechas[0]);
-  const fin = fechaUTC(fechas[fechas.length - 1]);
-  if (!Number.isFinite(inicio) || !Number.isFinite(fin) || fin < inicio) {
-    return { labels: [], values: [], dates: [] };
+  let inicio = filtros.desde || fechasCreadas[0] || "";
+  let fin = filtros.hasta || "";
+  if (!fin) {
+    fin = [...fechasCreadas, ...fechasCierre].sort().pop() || "";
   }
+  if (!inicio || !fin) return null;
+  if (fin < inicio) fin = inicio;
+
+  return {
+    inicio,
+    fin,
+    dias: diasEntre(inicio, fin),
+  };
+}
+
+function lunesDe(fecha) {
+  const ms = fechaUTC(fecha);
+  if (!Number.isFinite(ms)) return "";
+  const dia = new Date(ms).getUTCDay();
+  const desplazamiento = (dia + 6) % 7;
+  return isoUTC(ms - desplazamiento * DIA_MS);
+}
+
+function datosTendencia() {
+  const rango = rangoTendencia();
+  if (!rango) {
+    return { labels: [], recibidos: [], cerrados: [], granularidad: "dia", dates: [] };
+  }
+
+  const granularidad = rango.dias <= DIAS_TENDENCIA_DIARIA ? "dia" : "semana";
+  const recibidos = new Map();
+  const cerrados = new Map();
+  const enRango = (fecha) => fecha >= rango.inicio && fecha <= rango.fin;
+
+  state.filtrados.forEach((reporte) => {
+    const fecha = String(reporte.fecha || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !enRango(fecha)) return;
+    const clave = granularidad === "dia" ? fecha : lunesDe(fecha);
+    if (!clave) return;
+    recibidos.set(clave, (recibidos.get(clave) || 0) + 1);
+  });
+
+  state.filtrados.forEach((reporte) => {
+    const fecha = String(reporte.cerrado_en || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !enRango(fecha)) return;
+    const clave = granularidad === "dia" ? fecha : lunesDe(fecha);
+    if (!clave) return;
+    cerrados.set(clave, (cerrados.get(clave) || 0) + 1);
+  });
 
   const labels = [];
-  const values = [];
+  const serieRecibidos = [];
+  const serieCerrados = [];
   const dates = [];
-  for (let dia = inicio; dia <= fin; dia += DIA_MS) {
-    const fecha = isoUTC(dia);
+  const inicioMs = fechaUTC(granularidad === "dia" ? rango.inicio : lunesDe(rango.inicio));
+  const finMs = fechaUTC(rango.fin);
+  const paso = granularidad === "dia" ? DIA_MS : 7 * DIA_MS;
+
+  for (let cursor = inicioMs; cursor <= finMs; cursor += paso) {
+    const fecha = isoUTC(cursor);
     dates.push(fecha);
     labels.push(fechaCorta(fecha));
-    values.push(conteo.get(fecha) || 0);
+    serieRecibidos.push(recibidos.get(fecha) || 0);
+    serieCerrados.push(cerrados.get(fecha) || 0);
   }
-  return { labels, values, dates };
+
+  return {
+    labels,
+    recibidos: serieRecibidos,
+    cerrados: serieCerrados,
+    granularidad,
+    dates,
+    inicio: rango.inicio,
+    fin: rango.fin,
+  };
 }
 
 function datosHoras() {
@@ -727,7 +947,7 @@ function categoriasAgrupadas() {
 function datosFunnel() {
   const metricas = calcularMetricas();
   return {
-    labels: ["Pendiente", "En atención", "Cerrada"],
+    labels: ["Recibidos", "Atendidos", "Cerrados"],
     values: [metricas.total, metricas.atendidasAcumuladas, metricas.cerradas],
     colors: ["#1D356D", "#86396E", "#2F7D5A"],
   };
@@ -749,18 +969,51 @@ function datosUrgencia() {
   }));
 }
 
-function zonasAgrupadas() {
+function subcategoriasAgrupadas() {
   const grupos = new Map();
+  state.filtrados.forEach((reporte) => {
+    const nombre = reporte.subcategoria || "Sin subcategoría";
+    const grupo = grupos.get(nombre) || { nombre, total: 0, abiertos: 0 };
+    grupo.total += 1;
+    if (reporte.estado !== "cerrada") grupo.abiertos += 1;
+    grupos.set(nombre, grupo);
+  });
+
+  return {
+    total: state.filtrados.length,
+    items: [...grupos.values()]
+      .sort((a, b) => b.total - a.total || a.nombre.localeCompare(b.nombre, "es"))
+      .slice(0, 5),
+  };
+}
+
+function celdaZona(valor) {
+  return Math.round(Number(valor) / GRID_ZONA) * GRID_ZONA;
+}
+
+function zonasAgrupadas(opciones = {}) {
+  const minimo = Number.isFinite(opciones.minimo) ? opciones.minimo : 1;
+  const grupos = new Map();
+
   state.filtrados.forEach((reporte) => {
     const punto = coordenadas(reporte);
     if (!punto) return;
-    const clave = `${punto.lat.toFixed(3)}|${punto.lon.toFixed(3)}`;
+    const latCelda = celdaZona(punto.lat);
+    const lonCelda = celdaZona(punto.lon);
+    const clave = `${latCelda.toFixed(4)}|${lonCelda.toFixed(4)}`;
     let grupo = grupos.get(clave);
     if (!grupo) {
-      grupo = { lat: punto.lat, lon: punto.lon, total: 0, ubicaciones: new Map() };
+      grupo = {
+        lat: latCelda,
+        lon: lonCelda,
+        total: 0,
+        abiertos: 0,
+        ubicaciones: new Map(),
+      };
       grupos.set(clave, grupo);
     }
     grupo.total += 1;
+    if (reporte.estado !== "cerrada") grupo.abiertos += 1;
     const texto = (reporte.ubicacion || "Sin ubicación").trim();
     const llaveUbicacion = normalizar(texto);
     const ubicacion = grupo.ubicaciones.get(llaveUbicacion) || { texto, total: 0 };
@@ -777,30 +1030,58 @@ function zonasAgrupadas() {
         lat: grupo.lat,
         lon: grupo.lon,
         total: grupo.total,
+        abiertos: grupo.abiertos,
         ubicacion: ubicacion ? ubicacion.texto : "Sin ubicación",
       };
     })
+    .filter((zona) => zona.total >= minimo)
     .sort((a, b) => b.total - a.total || a.ubicacion.localeCompare(b.ubicacion, "es"))
     .slice(0, 5);
 }
 
-function ciudadanosAgrupados() {
+function cargaFuncionarios() {
   const grupos = new Map();
+
   state.filtrados.forEach((reporte) => {
-    const clave =
-      reporte.ciudadano_id !== null && reporte.ciudadano_id !== undefined
-        ? String(reporte.ciudadano_id)
-        : `nombre:${normalizar(reporte.ciudadano)}`;
+    const asignado = reporte.funcionario_id !== null && reporte.funcionario_id !== undefined;
+    const clave = asignado ? `funcionario:${reporte.funcionario_id}` : "sin";
     const grupo = grupos.get(clave) || {
-      nombre: reporte.ciudadano || "Sin ciudadano",
+      clave,
+      nombre: asignado ? reporte.funcionario || "Funcionario" : "Sin asignar",
       total: 0,
+      abiertos: 0,
+      cerrados: 0,
     };
     grupo.total += 1;
+    if (reporte.estado === "cerrada") grupo.cerrados += 1;
+    else grupo.abiertos += 1;
     grupos.set(clave, grupo);
   });
-  return [...grupos.values()]
-    .sort((a, b) => b.total - a.total || a.nombre.localeCompare(b.nombre, "es"))
-    .slice(0, 5);
+
+  const sinAsignar = grupos.get("sin") || {
+    clave: "sin",
+    nombre: "Sin asignar",
+    total: 0,
+    abiertos: 0,
+    cerrados: 0,
+  };
+  const asignados = [...grupos.values()]
+    .filter((grupo) => grupo.clave !== "sin")
+    .sort((a, b) => b.total - a.total || a.nombre.localeCompare(b.nombre, "es"));
+
+  return [...asignados, sinAsignar];
+}
+
+function casosCriticos() {
+  return state.filtrados
+    .filter((reporte) => reporte.urgencia === "alta" && reporte.estado !== "cerrada")
+    .map((reporte) => ({ reporte, dias: diasEspera(reporte) }))
+    .sort(
+      (a, b) =>
+        b.dias - a.dias ||
+        String(a.reporte.creado_en || "").localeCompare(String(b.reporte.creado_en || ""))
+    )
+    .slice(0, 8);
 }
 
 /* ------------------------------------------------------------------ */
@@ -829,7 +1110,7 @@ function iniciarGraficos() {
       labels: [],
       datasets: [
         {
-          label: "Reportes",
+          label: "Recibidos",
           data: [],
           fill: true,
           borderColor: "#C23E73",
@@ -842,18 +1123,45 @@ function iniciarGraficos() {
           pointBorderColor: "#FFFFFF",
           pointBorderWidth: 1.5,
         },
+        {
+          label: "Cerrados",
+          data: [],
+          fill: false,
+          borderColor: "#2F7D5A",
+          backgroundColor: "rgba(47, 125, 90, 0.08)",
+          borderWidth: 2,
+          borderDash: [5, 4],
+          tension: 0.34,
+          pointRadius: 2,
+          pointHoverRadius: 4,
+          pointBackgroundColor: "#2F7D5A",
+          pointBorderColor: "#FFFFFF",
+          pointBorderWidth: 1.5,
+        },
       ],
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       interaction: { intersect: false, mode: "index" },
-      plugins: { legend: { display: false }, tooltip },
+      plugins: {
+        legend: {
+          display: true,
+          position: "bottom",
+          labels: {
+            boxWidth: 8,
+            boxHeight: 8,
+            usePointStyle: true,
+            font: { size: 9 },
+          },
+        },
+        tooltip,
+      },
       scales: {
         x: {
           grid: { display: false },
           border: { display: false },
-          ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8, font: { size: 9 } },
+          ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10, font: { size: 9 } },
         },
         y: {
           beginAtZero: true,
@@ -942,7 +1250,7 @@ function iniciarGraficos() {
   state.charts.funnel = new Chart(el("chart-funnel"), {
     type: "bar",
     data: {
-      labels: ["Pendiente", "En atención", "Cerrada"],
+      labels: ["Recibidos", "Atendidos", "Cerrados"],
       datasets: [
         {
           data: [0, 0, 0],
@@ -1012,6 +1320,68 @@ function iniciarGraficos() {
       },
     },
   });
+
+  state.charts.funcionario = new Chart(el("chart-funcionario"), {
+    type: "bar",
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: "Abiertos",
+          data: [],
+          backgroundColor: "rgba(134, 57, 110, 0.82)",
+          borderRadius: 4,
+          maxBarThickness: 18,
+        },
+        {
+          label: "Cerrados",
+          data: [],
+          backgroundColor: "rgba(47, 125, 90, 0.82)",
+          borderRadius: 4,
+          maxBarThickness: 18,
+        },
+      ],
+    },
+    options: {
+      indexAxis: "y",
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          display: true,
+          position: "top",
+          labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 9 } },
+        },
+        tooltip: {
+          ...tooltip,
+          displayColors: true,
+          callbacks: {
+            label: (context) => `${context.dataset.label}: ${numero(context.parsed.x)}`,
+            footer: (items) => {
+              if (!items.length) return "";
+              const total = items.reduce((acumulado, item) => acumulado + item.parsed.x, 0);
+              return `Total: ${numero(total)} reportes`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          stacked: true,
+          beginAtZero: true,
+          ticks: { precision: 0, maxTicksLimit: 5, font: { size: 9 } },
+          grid: { color: "#EEF2F7" },
+          border: { display: false },
+        },
+        y: {
+          stacked: true,
+          grid: { display: false },
+          border: { display: false },
+          ticks: { color: "#4E3B59", font: { size: 9.5 } },
+        },
+      },
+    },
+  });
 }
 
 function marcarVacio(canvas, mostrar) {
@@ -1025,10 +1395,15 @@ function marcarVacio(canvas, mostrar) {
 function actualizarGraficos() {
   const tendencia = datosTendencia();
   const chartTendencia = state.charts.tendencia;
+  const totalTendencia = [...tendencia.recibidos, ...tendencia.cerrados].reduce(
+    (acumulado, valor) => acumulado + valor,
+    0
+  );
   if (chartTendencia) {
-    marcarVacio(chartTendencia.canvas, tendencia.values.length === 0);
+    marcarVacio(chartTendencia.canvas, totalTendencia === 0);
     chartTendencia.data.labels = tendencia.labels;
-    chartTendencia.data.datasets[0].data = tendencia.values;
+    chartTendencia.data.datasets[0].data = tendencia.recibidos;
+    chartTendencia.data.datasets[1].data = tendencia.cerrados;
     chartTendencia.update();
   }
 
@@ -1094,6 +1469,7 @@ function actualizarGraficos() {
   const chartFunnel = state.charts.funnel;
   if (chartFunnel) {
     marcarVacio(chartFunnel.canvas, funnel.values[0] === 0);
+    chartFunnel.data.labels = funnel.labels;
     chartFunnel.data.datasets[0].data = funnel.values;
     chartFunnel.update();
   }
@@ -1126,31 +1502,36 @@ function actualizarGraficos() {
     chartUrgencia.data.datasets[0].backgroundColor = urgencias.map((item) => item.color);
     chartUrgencia.update();
   }
+
+  const carga = cargaFuncionarios();
+  const chartFuncionario = state.charts.funcionario;
+  if (chartFuncionario) {
+    marcarVacio(chartFuncionario.canvas, state.filtrados.length === 0);
+    chartFuncionario.data.labels = carga.map((grupo) => grupo.nombre);
+    chartFuncionario.data.datasets[0].data = carga.map((grupo) => grupo.abiertos);
+    chartFuncionario.data.datasets[1].data = carga.map((grupo) => grupo.cerrados);
+    chartFuncionario.update();
+  }
 }
 
 /* ------------------------------------------------------------------ */
 /* Resumen y rankings                                                  */
 /* ------------------------------------------------------------------ */
 
-function diasDelFiltro() {
-  const filtros = state.filtros;
-  if (filtros.desde && filtros.hasta) return diasEntre(filtros.desde, filtros.hasta);
-  const fechas = state.filtrados
-    .map((reporte) => reporte.fecha)
-    .filter(Boolean)
-    .sort();
-  if (fechas.length) return diasEntre(fechas[0], fechas[fechas.length - 1]);
-  return 1;
-}
-
 function actualizarResumen() {
   const metricas = calcularMetricas();
-  el("res-georref").textContent = `${porcentaje(metricas.georreferenciados, metricas.total)}%`;
+  el("res-tiempo").textContent = textosMetricas(metricas).tiempo;
+  el("res-atrasados").textContent = numero(metricas.atrasados);
   el("res-cierre").textContent = `${porcentaje(metricas.cerradas, metricas.total)}%`;
-  el("res-promedio").textContent = metricas.total
-    ? numero(metricas.total / diasDelFiltro())
-    : "0";
-  pintarTabla(el("res-tabla"), state.filtrados);
+  pintarTablaCriticos(el("res-tabla"));
+}
+
+function textosMetricas(metricas) {
+  return {
+    tiempo: metricas.tiempoPromedio === null ? "Sin datos" : textoDias(metricas.tiempoPromedio),
+    atrasados: numero(metricas.atrasados),
+    cierre: `${porcentaje(metricas.cerradas, metricas.total)}%`,
+  };
 }
 
 function crearCelda(texto) {
@@ -1159,35 +1540,45 @@ function crearCelda(texto) {
   return celda;
 }
 
-function pintarTabla(cuerpo, lista) {
-  cuerpo.replaceChildren();
-  const recientes = [...lista]
-    .sort((a, b) => {
-      const comparacion = String(b.creado_en || "").localeCompare(String(a.creado_en || ""));
-      return comparacion !== 0 ? comparacion : Number(b.id || 0) - Number(a.id || 0);
-    })
-    .slice(0, 8);
+function crearCeldaClamp(texto) {
+  const celda = document.createElement("td");
+  celda.append(
+    crear("span", "cell-clamp", texto === undefined || texto === null ? "—" : String(texto))
+  );
+  return celda;
+}
 
-  if (!recientes.length) {
+function pintarTablaCriticos(cuerpo) {
+  cuerpo.replaceChildren();
+  const casos = casosCriticos();
+
+  if (!casos.length) {
     const fila = document.createElement("tr");
-    const celda = crearCelda("Sin datos para este filtro");
-    celda.colSpan = 4;
+    const celda = crearCelda("Sin casos críticos pendientes");
+    celda.colSpan = 5;
     celda.className = "table-empty";
     fila.append(celda);
     cuerpo.append(fila);
     return;
   }
 
-  recientes.forEach((reporte) => {
+  casos.forEach(({ reporte, dias }) => {
     const fila = document.createElement("tr");
     const info = estadoInfo(reporte.estado);
     const estado = crear("span", info.className, info.label);
     const celdaEstado = document.createElement("td");
     celdaEstado.append(estado);
+    const codigo = crearCelda(reporte.codigo_seguimiento || "—");
+    const subcategoria = crearCeldaClamp(reporte.subcategoria || "—");
+    const ubicacion = crearCeldaClamp(reporte.ubicacion || "—");
+    codigo.title = codigo.textContent;
+    subcategoria.title = subcategoria.textContent;
+    ubicacion.title = ubicacion.textContent;
     fila.append(
-      crearCelda(fechaNumerica(reporte.fecha)),
-      crearCelda(reporte.categoria || "—"),
-      crearCelda(reporte.ciudadano || "—"),
+      codigo,
+      subcategoria,
+      ubicacion,
+      crearCelda(dias),
       celdaEstado
     );
     cuerpo.append(fila);
@@ -1207,30 +1598,42 @@ function actualizarRankings() {
     nombre.title = zona.ubicacion;
     principal.append(nombre);
     principal.append(
-      crear("small", "ranking-sub", `${zona.lat.toFixed(3)}, ${zona.lon.toFixed(3)}`)
+      crear(
+        "small",
+        "ranking-sub",
+        `${numero(zona.abiertos)} abiertos · ${zona.lat.toFixed(4)}, ${zona.lon.toFixed(4)}`
+      )
     );
     item.append(posicion, principal, crear("span", "ranking-count", `${numero(zona.total)} rep.`));
     contenedorZonas.append(item);
   });
 
-  const ciudadanos = ciudadanosAgrupados();
-  const contenedorCiudadanos = el("lista-ciudadanos");
-  contenedorCiudadanos.replaceChildren();
-  el("ciudadanos-empty").hidden = ciudadanos.length > 0;
-  ciudadanos.forEach((ciudadano, indice) => {
+  const problemas = subcategoriasAgrupadas();
+  const contenedorProblemas = el("lista-problemas");
+  contenedorProblemas.replaceChildren();
+  el("problemas-empty").hidden = problemas.items.length > 0;
+  problemas.items.forEach((problema, indice) => {
     const item = crear("li", "ranking-item");
     const posicion = crear("span", "ranking-pos", String(indice + 1));
     const principal = crear("div", "ranking-main");
-    const nombre = crear("strong", "ranking-name", ciudadano.nombre);
-    nombre.title = ciudadano.nombre;
+    const nombre = crear("strong", "ranking-name", problema.nombre);
+    nombre.title = problema.nombre;
     principal.append(nombre);
-    principal.append(crear("small", "ranking-sub", "Ciudadano emisor"));
+    principal.append(
+      crear(
+        "small",
+        "ranking-sub",
+        `${porcentaje(problema.total, problemas.total)}% del total · ${numero(
+          problema.abiertos
+        )} abiertos`
+      )
+    );
     item.append(
       posicion,
       principal,
-      crear("span", "ranking-count", `${numero(ciudadano.total)} rep.`)
+      crear("span", "ranking-count", numero(problema.total))
     );
-    contenedorCiudadanos.append(item);
+    contenedorProblemas.append(item);
   });
 }
 
@@ -1238,7 +1641,15 @@ function actualizarRankings() {
 /* Exportación                                                         */
 /* ------------------------------------------------------------------ */
 
-async function exportar(formato) {
+function nombreArchivo(modo, extension) {
+  return `dashboard_ganesha_${modo}_${fechaEcuadorISO()}.${extension}`;
+}
+
+function nombrePagina(modo, pagina) {
+  return `dashboard_ganesha_${modo}_${fechaEcuadorISO()}_p${pagina}.png`;
+}
+
+async function exportar(modo, formato) {
   if (state.exportando) return;
   if (typeof html2canvas !== "function") {
     el("dash-error").textContent =
@@ -1252,13 +1663,18 @@ async function exportar(formato) {
   }
 
   state.exportando = true;
+  state.exportModo = modo === "publico" ? "publico" : "interno";
   el("dash-error").textContent = "";
   el("export-btn").setAttribute("aria-busy", "true");
+  el("export-status-copy").textContent =
+    state.exportModo === "publico"
+      ? "Preparando la versión pública sin datos personales."
+      : "Preparando las páginas, los gráficos y el mapa.";
   document.body.classList.add("exporting");
   el("export-status").hidden = false;
 
   try {
-    await prepararExportacion();
+    await prepararExportacion(state.exportModo);
     await prepararMapaExport();
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
     await esperar(300);
@@ -1273,11 +1689,11 @@ async function exportar(formato) {
     const pagina2 = await capturarPagina(el("export-page-2"));
 
     if (formato === "pdf") {
-      descargarPDF(pagina1, pagina2);
+      descargarPDF(pagina1, pagina2, state.exportModo);
     } else {
-      await descargarCanvas(pagina1, "dashboard_p1.png");
+      await descargarCanvas(pagina1, nombrePagina(state.exportModo, 1));
       await esperar(350);
-      await descargarCanvas(pagina2, "dashboard_p2.png");
+      await descargarCanvas(pagina2, nombrePagina(state.exportModo, 2));
     }
   } catch (error) {
     console.error(error);
@@ -1297,6 +1713,7 @@ async function exportar(formato) {
     });
     state.exportCharts = [];
     document.body.classList.remove("exporting");
+    el("export-root").classList.remove("modo-publico");
     el("export-status").hidden = true;
     el("export-btn").removeAttribute("aria-busy");
     el("export-root").scrollTop = 0;
@@ -1304,25 +1721,35 @@ async function exportar(formato) {
   }
 }
 
-async function prepararExportacion() {
-  pintarContenidoExportacion();
+async function prepararExportacion(modo) {
+  pintarContenidoExportacion(modo);
   await esperar(80);
-  crearGraficosExportacion();
+  crearGraficosExportacion(modo);
   await esperar(120);
 }
 
-function pintarContenidoExportacion() {
+function pintarContenidoExportacion(modo) {
+  const publico = modo === "publico";
+  const metricas = calcularMetricas();
+  const textos = textosMetricas(metricas);
   const fecha = fechaHoraEcuador();
+
+  el("export-root").classList.toggle("modo-publico", publico);
+  el("export-modo-titulo").textContent = publico ? "Reporte público" : "Reporte interno";
+  el("export-modo-titulo-2").textContent = publico ? "Análisis público" : "Análisis interno";
   el("export-fecha").textContent = fecha;
   el("export-fecha-2").textContent = fecha;
+  el("export-nota-1").hidden = !publico;
+  el("export-nota-2").hidden = !publico;
 
-  const metricas = calcularMetricas();
-  el("export-kpi-total").textContent = numero(metricas.total);
-  el("export-kpi-pendientes").textContent = numero(metricas.pendientes);
-  el("export-kpi-urgencia").textContent = numero(metricas.altaUrgencia);
-  el("export-kpi-atencion").textContent = numero(metricas.enAtencion);
-  el("export-kpi-cerradas").textContent = numero(metricas.cerradas);
-  el("export-kpi-ciudadanos").textContent = numero(metricas.ciudadanos);
+  el("export-card-resumen").hidden = publico;
+  el("export-card-horas").hidden = publico;
+  el("export-card-funcionario").hidden = publico;
+
+  pintarKpisExportacion(publico, metricas, textos);
+  el("export-res-tiempo").textContent = textos.tiempo;
+  el("export-res-atrasados").textContent = textos.atrasados;
+  el("export-res-cierre").textContent = textos.cierre;
 
   const puntos = puntosGeorreferenciados();
   el("export-map-sub").textContent =
@@ -1330,23 +1757,24 @@ function pintarContenidoExportacion() {
       ? "1 reporte georreferenciado"
       : `${numero(puntos.length)} reportes georreferenciados`;
 
-  el("export-res-georref").textContent = `${porcentaje(
-    metricas.georreferenciados,
-    metricas.total
-  )}%`;
-  el("export-res-cierre").textContent = `${porcentaje(metricas.cerradas, metricas.total)}%`;
-  el("export-res-promedio").textContent = metricas.total
-    ? numero(metricas.total / diasDelFiltro())
-    : "0";
+  pintarFiltrosExportacion(modo);
 
-  pintarFiltrosExportacion();
-  pintarTabla(el("export-tabla"), state.filtrados);
-  pintarRankingsExportacion();
+  const cuerpoTabla = el("export-tabla");
+  if (publico) {
+    cuerpoTabla.replaceChildren();
+    const canvasFuncionario = el("export-chart-funcionario");
+    const contexto = canvasFuncionario.getContext("2d");
+    contexto.clearRect(0, 0, canvasFuncionario.width, canvasFuncionario.height);
+  } else {
+    pintarTablaCriticos(cuerpoTabla);
+  }
+
+  pintarRankingsExportacion(modo);
   pintarLeyendaCategoriasExportacion();
 
   const horas = datosHoras();
   const pico = el("export-pico");
-  if (horas.total > 0) {
+  if (!publico && horas.total > 0) {
     pico.hidden = false;
     pico.textContent = `Pico: ${String(horas.peak).padStart(2, "0")}:00 (${numero(horas.max)} ${
       horas.max === 1 ? "reporte" : "reportes"
@@ -1357,67 +1785,134 @@ function pintarContenidoExportacion() {
   }
 }
 
-function pintarFiltrosExportacion() {
-  const filtros = state.filtros;
-  const elementos = [];
-  if (!hayFiltrosActivos()) {
-    elementos.push("Todos los reportes");
-  } else {
-    elementos.push(`Categoría: ${filtros.categoria || "Todas"}`);
-    elementos.push(`Urgencia: ${URGENCIA_META[filtros.urgencia]?.label || "Todas"}`);
-    elementos.push(`Estado: ${ESTADO_META[filtros.estado]?.label || "Todos"}`);
-    const select = el("filtro-ciudadano");
-    const opcion = select.options[select.selectedIndex];
-    elementos.push(
-      `Ciudadano: ${filtros.ciudadano && opcion ? opcion.textContent : "Todos"}`
-    );
-    elementos.push(
-      filtros.desde || filtros.hasta
-        ? `Fechas: ${filtros.desde ? fechaNumerica(filtros.desde) : "Inicio"} – ${
-            filtros.hasta ? fechaNumerica(filtros.hasta) : "Hoy"
-          }`
-        : "Fechas: Todas"
-    );
-    elementos.push(`Hora: ${horaTexto(filtros.horaDesde)} – ${horaFinTexto(filtros.horaHasta)}`);
-    if (filtros.buscar) elementos.push(`Búsqueda: "${filtros.buscar}"`);
-  }
+function pintarKpisExportacion(publico, metricas, textos) {
+  const items = publico
+    ? [
+        ["Total recibido", numero(metricas.total)],
+        ["Atendidos", numero(metricas.atendidasAcumuladas)],
+        ["Cerrados", numero(metricas.cerradas)],
+        ["Tasa de cierre", textos.cierre],
+        ["Tiempo promedio", textos.tiempo],
+        ["Atrasados", numero(metricas.atrasados)],
+      ]
+    : [
+        ["Total analizado", numero(metricas.total)],
+        ["Pendientes", numero(metricas.pendientes)],
+        ["Alta urgencia", numero(metricas.altaUrgencia)],
+        ["En atención", numero(metricas.enAtencion)],
+        ["Cerradas", numero(metricas.cerradas)],
+        ["Ciudadanos activos", numero(metricas.ciudadanos)],
+      ];
 
-  const contenedor = el("export-filtros");
-  contenedor.replaceChildren();
-  elementos.forEach((texto) => contenedor.append(crear("span", "exp-filter", texto)));
+  items.forEach(([etiqueta, valor], indice) => {
+    el(`export-kpi-label-${indice + 1}`).textContent = etiqueta;
+    el(`export-kpi-value-${indice + 1}`).textContent = valor;
+  });
 }
 
-function pintarRankingsExportacion() {
-  const zonas = zonasAgrupadas();
+function pintarFiltrosExportacion(modo) {
+  const filtros = state.filtros;
+  const partes = [];
+  const publico = modo === "publico";
+
+  if (filtros.rangoFecha && filtros.rangoFecha !== "todo") {
+    partes.push(RANGO_FECHA_LABELS[filtros.rangoFecha] || "Rango personalizado");
+  } else if (filtros.desde || filtros.hasta) {
+    partes.push(
+      `Del ${filtros.desde ? fechaNumerica(filtros.desde) : "inicio"} al ${
+        filtros.hasta ? fechaNumerica(filtros.hasta) : "hoy"
+      }`
+    );
+  } else {
+    partes.push("Todo el período");
+  }
+
+  partes.push(filtros.categoria || "Todas las categorías");
+  if (filtros.categoria && filtros.subcategoria) partes.push(filtros.subcategoria);
+  partes.push(
+    filtros.urgencia
+      ? `Urgencia ${URGENCIA_META[filtros.urgencia]?.label.toLowerCase() || filtros.urgencia}`
+      : "Todas las urgencias"
+  );
+  partes.push(
+    filtros.estado
+      ? `Estado ${ESTADO_META[filtros.estado]?.label || filtros.estado}`
+      : "Todos los estados"
+  );
+  if (filtros.antiguedad) {
+    partes.push(ANTIGUEDAD_LABELS[filtros.antiguedad]);
+  }
+  if (!publico && filtros.funcionario) {
+    const select = el("filtro-funcionario");
+    const opcion = [...select.options].find((item) => item.value === filtros.funcionario);
+    partes.push(`Funcionario: ${opcion ? opcion.textContent : "Todos"}`);
+  }
+  if (filtros.horaDesde !== 0 || filtros.horaHasta !== 24) {
+    partes.push(`Hora: ${horaTexto(filtros.horaDesde)} – ${horaFinTexto(filtros.horaHasta)}`);
+  }
+
+  el("export-filtros").textContent = partes.filter(Boolean).join(" · ");
+}
+
+function pintarRankingsExportacion(modo) {
+  const publico = modo === "publico";
+  const zonas = zonasAgrupadas({ minimo: publico ? 3 : 1 });
   const listaZonas = el("export-zonas");
   listaZonas.replaceChildren();
-  el("export-zonas-empty").hidden = zonas.length > 0;
+  const vacioZonas = el("export-zonas-empty");
+  vacioZonas.hidden = zonas.length > 0;
+  vacioZonas.textContent = publico
+    ? "Sin zonas con concentración suficiente"
+    : "Sin datos para este filtro";
+
   zonas.forEach((zona, indice) => {
     const item = crear("li");
+    const principal = crear("div", "exp-rank-main");
     const nombre = crear("span", "exp-rank-name", zona.ubicacion);
     nombre.title = zona.ubicacion;
+    principal.append(nombre);
+    principal.append(
+      crear(
+        "small",
+        "exp-rank-sub",
+        publico
+          ? `${numero(zona.abiertos)} abiertos`
+          : `${numero(zona.abiertos)} abiertos · ${zona.lat.toFixed(4)}, ${zona.lon.toFixed(4)}`
+      )
+    );
     item.append(
       crear("span", "exp-rank-pos", String(indice + 1)),
-      nombre,
+      principal,
       crear("span", "exp-rank-count", `${numero(zona.total)} rep.`)
     );
     listaZonas.append(item);
   });
 
-  const ciudadanos = ciudadanosAgrupados();
-  const listaCiudadanos = el("export-ciudadanos");
-  listaCiudadanos.replaceChildren();
-  el("export-ciudadanos-empty").hidden = ciudadanos.length > 0;
-  ciudadanos.forEach((ciudadano, indice) => {
+  const problemas = subcategoriasAgrupadas();
+  const listaProblemas = el("export-problemas");
+  listaProblemas.replaceChildren();
+  el("export-problemas-empty").hidden = problemas.items.length > 0;
+  problemas.items.forEach((problema, indice) => {
     const item = crear("li");
-    const nombre = crear("span", "exp-rank-name", ciudadano.nombre);
-    nombre.title = ciudadano.nombre;
+    const principal = crear("div", "exp-rank-main");
+    const nombre = crear("span", "exp-rank-name", problema.nombre);
+    nombre.title = problema.nombre;
+    principal.append(nombre);
+    principal.append(
+      crear(
+        "small",
+        "exp-rank-sub",
+        `${porcentaje(problema.total, problemas.total)}% del total · ${numero(
+          problema.abiertos
+        )} abiertos`
+      )
+    );
     item.append(
       crear("span", "exp-rank-pos", String(indice + 1)),
-      nombre,
-      crear("span", "exp-rank-count", `${numero(ciudadano.total)} rep.`)
+      principal,
+      crear("span", "exp-rank-count", numero(problema.total))
     );
-    listaCiudadanos.append(item);
+    listaProblemas.append(item);
   });
 }
 
@@ -1441,9 +1936,10 @@ function pintarLeyendaCategoriasExportacion() {
   });
 }
 
-function crearGraficosExportacion() {
+function crearGraficosExportacion(modo) {
   if (typeof Chart === "undefined") return;
 
+  const publico = modo === "publico";
   const base = {
     responsive: true,
     maintainAspectRatio: false,
@@ -1459,7 +1955,8 @@ function crearGraficosExportacion() {
         labels: tendencia.labels,
         datasets: [
           {
-            data: tendencia.values,
+            label: "Recibidos",
+            data: tendencia.recibidos,
             borderColor: "#C23E73",
             backgroundColor: "rgba(194, 62, 115, 0.10)",
             fill: true,
@@ -1468,15 +1965,41 @@ function crearGraficosExportacion() {
             pointRadius: 1.2,
             pointHoverRadius: 1.2,
           },
+          {
+            label: "Cerrados",
+            data: tendencia.cerrados,
+            borderColor: "#2F7D5A",
+            backgroundColor: "rgba(47, 125, 90, 0.08)",
+            fill: false,
+            borderWidth: 1.5,
+            borderDash: [4, 3],
+            tension: 0.32,
+            pointRadius: 1.2,
+            pointHoverRadius: 1.2,
+          },
         ],
       },
       options: {
         ...base,
+        plugins: {
+          legend: {
+            display: true,
+            position: "bottom",
+            labels: {
+              boxWidth: 6,
+              boxHeight: 6,
+              usePointStyle: true,
+              font: { size: 6.5 },
+              padding: 6,
+            },
+          },
+          tooltip: { enabled: false },
+        },
         scales: {
           x: {
             grid: { display: false },
             border: { display: false },
-            ticks: { font: { size: 6.5 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 7 },
+            ticks: { font: { size: 6.5 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 8 },
           },
           y: {
             beginAtZero: true,
@@ -1488,71 +2011,80 @@ function crearGraficosExportacion() {
       },
     })
   );
-  marcarVacioExportacion(el("export-chart-tendencia"), tendencia.values.length === 0);
+  marcarVacioExportacion(
+    el("export-chart-tendencia"),
+    [...tendencia.recibidos, ...tendencia.cerrados].reduce(
+      (acumulado, valor) => acumulado + valor,
+      0
+    ) === 0
+  );
 
-  const horas = datosHoras();
+  if (!publico) {
+    const horas = datosHoras();
+    state.exportCharts.push(
+      new Chart(el("export-chart-horas"), {
+        type: "bar",
+        data: {
+          labels: HOUR_LABELS.slice(),
+          datasets: [
+            {
+              data: horas.values,
+              backgroundColor: horas.values.map((valor, indice) =>
+                horas.total > 0 && indice === horas.peak ? "#C23E73" : "rgba(134, 57, 110, 0.55)"
+              ),
+              borderRadius: 2,
+              maxBarThickness: 8,
+            },
+          ],
+        },
+        options: {
+          ...base,
+          scales: {
+            x: {
+              grid: { display: false },
+              border: { display: false },
+              ticks: {
+                font: { size: 5.5 },
+                maxRotation: 0,
+                autoSkip: false,
+                callback(value, index) {
+                  return index % 2 === 0 ? HOUR_LABELS[index].slice(0, 2) : "";
+                },
+              },
+            },
+            y: {
+              beginAtZero: true,
+              ticks: { precision: 0, font: { size: 5.5 }, maxTicksLimit: 3 },
+              grid: { color: "#EEF2F7" },
+              border: { display: false },
+            },
+          },
+        },
+      })
+    );
+    marcarVacioExportacion(el("export-chart-horas"), horas.total === 0);
+  }
+
+  const categorias = categoriasAgrupadas();
   state.exportCharts.push(
-    new Chart(el("export-chart-horas"), {
-      type: "bar",
+    new Chart(el("export-chart-categoria"), {
+      type: "doughnut",
       data: {
-        labels: HOUR_LABELS.slice(),
+        labels: categorias.length ? categorias.map((categoria) => categoria.nombre) : ["Sin datos"],
         datasets: [
           {
-            data: horas.values,
-            backgroundColor: horas.values.map((valor, indice) =>
-              horas.total > 0 && indice === horas.peak ? "#C23E73" : "rgba(134, 57, 110, 0.55)"
-            ),
-            borderRadius: 2,
-            maxBarThickness: 8,
+            data: categorias.length ? categorias.map((categoria) => categoria.total) : [1],
+            backgroundColor: categorias.length
+              ? categorias.map((_, indice) => CATEGORY_COLORS[indice % CATEGORY_COLORS.length])
+              : ["#EDF1F7"],
+            borderWidth: 0,
+            spacing: 1,
           },
         ],
       },
-      options: {
-        ...base,
-        scales: {
-          x: {
-            grid: { display: false },
-            border: { display: false },
-            ticks: {
-              font: { size: 5.5 },
-              maxRotation: 0,
-              autoSkip: false,
-              callback(value, index) {
-                return index % 2 === 0 ? HOUR_LABELS[index].slice(0, 2) : "";
-              },
-            },
-          },
-          y: {
-            beginAtZero: true,
-            ticks: { precision: 0, font: { size: 5.5 }, maxTicksLimit: 3 },
-            grid: { color: "#EEF2F7" },
-            border: { display: false },
-          },
-        },
-      },
+      options: { ...base, cutout: "68%" },
     })
   );
-  marcarVacioExportacion(el("export-chart-horas"), horas.total === 0);
-
-  const categorias = categoriasAgrupadas();
-  const categoriaChart = new Chart(el("export-chart-categoria"), {
-    type: "doughnut",
-    data: {
-      labels: categorias.length ? categorias.map((categoria) => categoria.nombre) : ["Sin datos"],
-      datasets: [
-        {
-          data: categorias.length ? categorias.map((categoria) => categoria.total) : [1],
-          backgroundColor: categorias.length
-            ? categorias.map((_, indice) => CATEGORY_COLORS[indice % CATEGORY_COLORS.length])
-            : ["#EDF1F7"],
-          borderWidth: 0,
-          spacing: 1,
-        },
-      ],
-    },
-    options: { ...base, cutout: "68%" },
-  });
-  state.exportCharts.push(categoriaChart);
 
   const funnel = datosFunnel();
   state.exportCharts.push(
@@ -1560,7 +2092,11 @@ function crearGraficosExportacion() {
       type: "bar",
       data: {
         labels: funnel.labels.map(
-          (etiqueta, indice) => `${etiqueta} (${numero(funnel.values[indice])})`
+          (etiqueta, indice) =>
+            `${etiqueta} (${numero(funnel.values[indice])} · ${porcentaje(
+              funnel.values[indice],
+              funnel.values[0]
+            )}%)`
         ),
         datasets: [
           {
@@ -1579,7 +2115,7 @@ function crearGraficosExportacion() {
           y: {
             grid: { display: false },
             border: { display: false },
-            ticks: { color: "#4E3B59", font: { size: 6.5 } },
+            ticks: { color: "#4E3B59", font: { size: 6.2 } },
           },
         },
       },
@@ -1624,6 +2160,68 @@ function crearGraficosExportacion() {
     el("export-chart-urgencia"),
     urgencias.reduce((acumulado, item) => acumulado + item.total, 0) === 0
   );
+
+  if (!publico) {
+    const carga = cargaFuncionarios();
+    state.exportCharts.push(
+      new Chart(el("export-chart-funcionario"), {
+        type: "bar",
+        data: {
+          labels: carga.map((grupo) => grupo.nombre),
+          datasets: [
+            {
+              label: "Abiertos",
+              data: carga.map((grupo) => grupo.abiertos),
+              backgroundColor: "rgba(134, 57, 110, 0.82)",
+              borderRadius: 3,
+              maxBarThickness: 12,
+            },
+            {
+              label: "Cerrados",
+              data: carga.map((grupo) => grupo.cerrados),
+              backgroundColor: "rgba(47, 125, 90, 0.82)",
+              borderRadius: 3,
+              maxBarThickness: 12,
+            },
+          ],
+        },
+        options: {
+          ...base,
+          indexAxis: "y",
+          plugins: {
+            legend: {
+              display: true,
+              position: "top",
+              labels: {
+                boxWidth: 6,
+                boxHeight: 6,
+                usePointStyle: true,
+                font: { size: 6.5 },
+                padding: 5,
+              },
+            },
+            tooltip: { enabled: false },
+          },
+          scales: {
+            x: {
+              stacked: true,
+              beginAtZero: true,
+              ticks: { precision: 0, font: { size: 6 }, maxTicksLimit: 3 },
+              grid: { color: "#EEF2F7" },
+              border: { display: false },
+            },
+            y: {
+              stacked: true,
+              grid: { display: false },
+              border: { display: false },
+              ticks: { font: { size: 6.2 } },
+            },
+          },
+        },
+      })
+    );
+    marcarVacioExportacion(el("export-chart-funcionario"), state.filtrados.length === 0);
+  }
 }
 
 function marcarVacioExportacion(canvas, mostrar) {
@@ -1685,15 +2283,30 @@ function prepararMapaExport() {
     );
 
     let listo = false;
-    const finalizar = () => {
+    let intentos = 0;
+    const terminar = () => {
       if (listo) return;
       listo = true;
       mapa.invalidateSize(false);
       setTimeout(() => resolve(mapa), 350);
     };
+    const finalizar = () => {
+      if (listo) return;
+      const imagenes = [...document.querySelectorAll("#export-map img.leaflet-tile")];
+      const pendientes = imagenes.filter(
+        (imagen) => !imagen.complete || imagen.naturalWidth === 0
+      );
+      if ((imagenes.length === 0 || pendientes.length > 0) && intentos < 35) {
+        intentos += 1;
+        setTimeout(finalizar, 200);
+        return;
+      }
+      terminar();
+    };
 
-    tiles.once("load", finalizar);
-    setTimeout(finalizar, 6500);
+    tiles.once("load", () => setTimeout(finalizar, 150));
+    setTimeout(finalizar, 600);
+    setTimeout(terminar, 8000);
     setTimeout(() => mapa.invalidateSize(false), 80);
   });
 }
@@ -1711,7 +2324,7 @@ function capturarPagina(pagina) {
   });
 }
 
-function descargarPDF(pagina1, pagina2) {
+function descargarPDF(pagina1, pagina2, modo) {
   const JsPDF = window.jspdf.jsPDF;
   const pdf = new JsPDF({
     orientation: "landscape",
@@ -1722,7 +2335,7 @@ function descargarPDF(pagina1, pagina2) {
   pdf.addImage(pagina1.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 297, 210);
   pdf.addPage("a4", "landscape");
   pdf.addImage(pagina2.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 297, 210);
-  pdf.save(`dashboard_ganesha_${fechaEcuadorISO()}.pdf`);
+  pdf.save(nombreArchivo(modo, "pdf"));
 }
 
 function descargarCanvas(canvas, nombre) {

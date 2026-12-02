@@ -28,18 +28,34 @@
           <svg class="export-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
         </button>
         <div id="export-menu" class="export-menu" role="menu" hidden>
-          <button type="button" class="export-option" role="menuitem" data-formato="pdf">
+          <p class="export-group-label">Interno</p>
+          <button type="button" class="export-option" role="menuitem" data-modo="interno" data-formato="pdf">
             <span class="export-option-icon export-option-pdf" aria-hidden="true">PDF</span>
             <span class="export-option-copy">
-              <strong>Documento PDF</strong>
-              <small>2 páginas A4 horizontales</small>
+              <strong>Documento PDF interno</strong>
+              <small>2 páginas A4 horizontales con todos los datos</small>
             </span>
           </button>
-          <button type="button" class="export-option" role="menuitem" data-formato="imagen">
+          <button type="button" class="export-option" role="menuitem" data-modo="interno" data-formato="imagen">
             <span class="export-option-icon export-option-png" aria-hidden="true">PNG</span>
             <span class="export-option-copy">
-              <strong>Dos imágenes PNG</strong>
-              <small>dashboard_p1.png y dashboard_p2.png</small>
+              <strong>Imágenes PNG internas</strong>
+              <small>Dos imágenes con todos los datos</small>
+            </span>
+          </button>
+          <p class="export-group-label export-group-public">Público</p>
+          <button type="button" class="export-option" role="menuitem" data-modo="publico" data-formato="pdf">
+            <span class="export-option-icon export-option-pdf" aria-hidden="true">PDF</span>
+            <span class="export-option-copy">
+              <strong>Documento PDF público</strong>
+              <small>Solo información agregada, sin datos personales</small>
+            </span>
+          </button>
+          <button type="button" class="export-option" role="menuitem" data-modo="publico" data-formato="imagen">
+            <span class="export-option-icon export-option-png" aria-hidden="true">PNG</span>
+            <span class="export-option-copy">
+              <strong>Imágenes PNG públicas</strong>
+              <small>Dos imágenes agregadas para difusión</small>
             </span>
           </button>
         </div>
@@ -117,16 +133,15 @@
         <p class="filters-sub">Reportes urbanos de Riobamba</p>
 
         <div class="filter-group">
-          <label class="filter-label" for="filtro-buscar">Buscar</label>
-          <div class="search-field">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-            <input id="filtro-buscar" type="search" placeholder="Código, ciudadano, ubicación..." autocomplete="off">
-          </div>
-        </div>
-
-        <div class="filter-group">
           <span class="filter-label">Fechas <span class="filter-hint">(Desde – Hasta)</span></span>
-          <div class="date-row">
+          <div id="filtro-fecha" class="chip-group chip-group-dates" role="group" aria-label="Atajos de fecha">
+            <button type="button" class="chip" data-rango="7" aria-pressed="false">Últimos 7 días</button>
+            <button type="button" class="chip" data-rango="30" aria-pressed="false">Últimos 30 días</button>
+            <button type="button" class="chip" data-rango="mes" aria-pressed="false">Este mes</button>
+            <button type="button" class="chip" data-rango="trimestre" aria-pressed="false">Este trimestre</button>
+            <button type="button" class="chip" data-rango="todo" aria-pressed="true">Todo</button>
+          </div>
+          <div class="date-row date-row-spaced">
             <div>
               <label class="sr-only" for="fecha-desde">Desde</label>
               <input id="fecha-desde" type="date">
@@ -139,27 +154,15 @@
         </div>
 
         <div class="filter-group">
-          <span class="filter-label">Hora <span class="filter-hint">(Rango)</span></span>
-          <div class="hour-range">
-            <div class="hour-labels">
-              <span id="hora-desde-label">00:00</span>
-              <span class="hour-sep">/</span>
-              <span id="hora-hasta-label">24:00</span>
-            </div>
-            <div class="range">
-              <div class="range-track" aria-hidden="true"></div>
-              <div id="range-fill" class="range-fill" aria-hidden="true"></div>
-              <input id="hora-desde" type="range" min="0" max="24" step="1" value="0" aria-label="Hora inicial del filtro">
-              <input id="hora-hasta" type="range" min="0" max="24" step="1" value="24" aria-label="Hora final del filtro">
-            </div>
-          </div>
-        </div>
-
-        <div class="filter-group">
           <span class="filter-label" id="filtro-categoria-label">Categoría</span>
           <div id="filtro-categoria" class="chip-group" role="group" aria-labelledby="filtro-categoria-label">
             <button type="button" class="chip" data-value="" aria-pressed="true">Todas</button>
           </div>
+        </div>
+
+        <div class="filter-group" id="grupo-subcategoria" hidden>
+          <span class="filter-label" id="filtro-subcategoria-label">Subcategoría</span>
+          <div id="filtro-subcategoria" class="chip-group" role="group" aria-labelledby="filtro-subcategoria-label"></div>
         </div>
 
         <div class="filter-group">
@@ -183,11 +186,46 @@
         </div>
 
         <div class="filter-group">
-          <label class="filter-label" for="filtro-ciudadano">Ciudadano emisor</label>
-          <select id="filtro-ciudadano">
-            <option value="">Todos los ciudadanos</option>
+          <label class="filter-label" for="filtro-funcionario">Funcionario asignado</label>
+          <select id="filtro-funcionario">
+            <option value="">Todos</option>
+            <option value="sin">Sin asignar</option>
           </select>
         </div>
+
+        <div class="filter-group">
+          <span class="filter-label" id="filtro-antiguedad-label">Antigüedad</span>
+          <div id="filtro-antiguedad" class="chip-group" role="group" aria-labelledby="filtro-antiguedad-label">
+            <button type="button" class="chip" data-value="" aria-pressed="true">Todos</button>
+            <button type="button" class="chip" data-value="7" aria-pressed="false">Abiertos más de 7 días</button>
+            <button type="button" class="chip" data-value="30" aria-pressed="false">Abiertos más de 30 días</button>
+          </div>
+        </div>
+
+        <details id="filtros-avanzados" class="advanced-filters">
+          <summary>
+            <span>Filtros avanzados</span>
+            <span class="filter-hint">Hora</span>
+          </summary>
+          <div class="advanced-body">
+            <div class="filter-group">
+              <span class="filter-label">Hora <span class="filter-hint">(Rango)</span></span>
+              <div class="hour-range">
+                <div class="hour-labels">
+                  <span id="hora-desde-label">00:00</span>
+                  <span class="hour-sep">/</span>
+                  <span id="hora-hasta-label">24:00</span>
+                </div>
+                <div class="range">
+                  <div class="range-track" aria-hidden="true"></div>
+                  <div id="range-fill" class="range-fill" aria-hidden="true"></div>
+                  <input id="hora-desde" type="range" min="0" max="24" step="1" value="0" aria-label="Hora inicial del filtro">
+                  <input id="hora-hasta" type="range" min="0" max="24" step="1" value="24" aria-label="Hora final del filtro">
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
 
         <button id="limpiar" class="limpiar" type="button" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M20 20v-6h-6"/><path d="M5.5 15a7 7 0 0 0 11.7 2.6L20 14M4 10l2.8-3.6A7 7 0 0 1 18.5 9"/></svg>
@@ -224,11 +262,11 @@
           <header class="chart-head">
             <div>
               <h2>Tendencia de reportes</h2>
-              <p>Volumen diario para detectar picos y fluctuaciones</p>
+              <p>Recibidos y cerrados; agrupación diaria o semanal según el rango</p>
             </div>
           </header>
           <div class="chart-box chart-box-trend">
-            <canvas id="chart-tendencia" aria-label="Tendencia diaria de reportes"></canvas>
+            <canvas id="chart-tendencia" aria-label="Tendencia de reportes recibidos y cerrados"></canvas>
             <p class="chart-empty" hidden>Sin datos para este filtro</p>
           </div>
         </article>
@@ -237,30 +275,35 @@
           <header class="chart-head">
             <div>
               <h2>Resumen ejecutivo</h2>
-              <p>Métricas clave de atención y casos recientes</p>
+              <p>Tiempo de resolución, atrasos y casos críticos</p>
             </div>
           </header>
           <div class="summary-metrics">
             <div class="summary-metric">
-              <span>Georreferenciados</span>
-              <strong id="res-georref">0%</strong>
+              <span>Tiempo promedio de resolución</span>
+              <strong id="res-tiempo">Sin datos</strong>
+            </div>
+            <div class="summary-metric">
+              <span>Atrasados</span>
+              <strong id="res-atrasados">0</strong>
             </div>
             <div class="summary-metric">
               <span>Tasa de cierre</span>
               <strong id="res-cierre">0%</strong>
             </div>
-            <div class="summary-metric">
-              <span>Promedio diario</span>
-              <strong id="res-promedio">0</strong>
-            </div>
+          </div>
+          <div class="summary-table-head">
+            <h3>Casos críticos sin atender</h3>
+            <span>Máximo 8</span>
           </div>
           <div class="summary-table-wrap">
-            <table class="summary-table">
+            <table class="summary-table summary-table-critical">
               <thead>
                 <tr>
-                  <th scope="col">Fecha</th>
-                  <th scope="col">Categoría</th>
-                  <th scope="col">Ciudadano</th>
+                  <th scope="col">Código</th>
+                  <th scope="col">Subcategoría</th>
+                  <th scope="col">Ubicación</th>
+                  <th scope="col">Días de espera</th>
                   <th scope="col">Estado</th>
                 </tr>
               </thead>
@@ -290,22 +333,22 @@
             <header class="chart-head">
               <div>
                 <h2 id="zonas-titulo">Zonas con mayor concentración</h2>
-                <p>Coordenadas agrupadas a 3 decimales</p>
+                <p>Cuadrícula aproximada de 500 m</p>
               </div>
             </header>
             <ol id="lista-zonas" class="ranking-list"></ol>
             <p id="zonas-empty" class="inline-empty" hidden>Sin datos para este filtro</p>
           </section>
 
-          <section class="ranking-block" aria-labelledby="ciudadanos-titulo">
+          <section class="ranking-block" aria-labelledby="problemas-titulo">
             <header class="chart-head">
               <div>
-                <h2 id="ciudadanos-titulo">Ciudadanos con más reportes</h2>
-                <p>Principales emisores dentro del filtro</p>
+                <h2 id="problemas-titulo">Problemas más frecuentes</h2>
+                <p>Top 5 de subcategorías, participación y casos abiertos</p>
               </div>
             </header>
-            <ol id="lista-ciudadanos" class="ranking-list"></ol>
-            <p id="ciudadanos-empty" class="inline-empty" hidden>Sin datos para este filtro</p>
+            <ol id="lista-problemas" class="ranking-list"></ol>
+            <p id="problemas-empty" class="inline-empty" hidden>Sin datos para este filtro</p>
           </section>
         </article>
       </div>
@@ -334,7 +377,7 @@
           <header class="chart-head">
             <div>
               <h2>Estado de atención</h2>
-              <p>Embudo de resolución de casos</p>
+              <p>Recibidos, atendidos y cerrados</p>
             </div>
           </header>
           <div class="chart-box chart-box-funnel">
@@ -356,6 +399,19 @@
             <p class="chart-empty" hidden>Sin datos para este filtro</p>
           </div>
         </article>
+
+        <article class="panel chart-card">
+          <header class="chart-head">
+            <div>
+              <h2>Carga por funcionario</h2>
+              <p>Abiertos y cerrados por responsable, incluida la cola sin asignar</p>
+            </div>
+          </header>
+          <div class="chart-box chart-box-staff">
+            <canvas id="chart-funcionario" aria-label="Carga de reportes abiertos y cerrados por funcionario"></canvas>
+            <p class="chart-empty" hidden>Sin datos para este filtro</p>
+          </div>
+        </article>
       </div>
     </section>
   </main>
@@ -371,23 +427,23 @@
           </div>
         </div>
         <div class="exp-meta">
-          <strong>Reporte ejecutivo</strong>
+          <strong id="export-modo-titulo">Reporte interno</strong>
           <span id="export-fecha"></span>
         </div>
       </header>
 
       <div class="exp-filter-row">
         <span class="exp-overline">Filtros aplicados</span>
-        <div id="export-filtros" class="exp-filter-list"></div>
+        <p id="export-filtros" class="exp-filter-text"></p>
       </div>
 
       <div class="exp-kpis">
-        <div class="exp-kpi"><span>Total analizado</span><strong id="export-kpi-total">0</strong></div>
-        <div class="exp-kpi"><span>Pendientes</span><strong id="export-kpi-pendientes">0</strong></div>
-        <div class="exp-kpi"><span>Alta urgencia</span><strong id="export-kpi-urgencia">0</strong></div>
-        <div class="exp-kpi"><span>En atención</span><strong id="export-kpi-atencion">0</strong></div>
-        <div class="exp-kpi"><span>Cerradas</span><strong id="export-kpi-cerradas">0</strong></div>
-        <div class="exp-kpi"><span>Ciudadanos activos</span><strong id="export-kpi-ciudadanos">0</strong></div>
+        <div class="exp-kpi"><span id="export-kpi-label-1"></span><strong id="export-kpi-value-1">0</strong></div>
+        <div class="exp-kpi"><span id="export-kpi-label-2"></span><strong id="export-kpi-value-2">0</strong></div>
+        <div class="exp-kpi"><span id="export-kpi-label-3"></span><strong id="export-kpi-value-3">0</strong></div>
+        <div class="exp-kpi"><span id="export-kpi-label-4"></span><strong id="export-kpi-value-4">0</strong></div>
+        <div class="exp-kpi"><span id="export-kpi-label-5"></span><strong id="export-kpi-value-5">0</strong></div>
+        <div class="exp-kpi"><span id="export-kpi-label-6"></span><strong id="export-kpi-value-6">0</strong></div>
       </div>
 
       <section class="exp-map-card">
@@ -404,6 +460,7 @@
 
       <footer class="exp-foot">
         <span>Generado automáticamente por GANESHA</span>
+        <span id="export-nota-1" class="exp-foot-note" hidden>Información agregada. No contiene datos personales.</span>
         <span>Página 1 de 2</span>
       </footer>
     </section>
@@ -418,7 +475,7 @@
           </div>
         </div>
         <div class="exp-meta">
-          <strong>Gráficos y resumen ejecutivo</strong>
+          <strong id="export-modo-titulo-2">Análisis interno</strong>
           <span id="export-fecha-2"></span>
         </div>
       </header>
@@ -428,7 +485,7 @@
           <article class="exp-card exp-card-trend">
             <div class="exp-card-head">
               <h3>Tendencia de reportes</h3>
-              <span>Volumen diario</span>
+              <span>Recibidos vs. cerrados</span>
             </div>
             <div class="exp-chart exp-chart-trend">
               <canvas id="export-chart-tendencia"></canvas>
@@ -436,22 +493,27 @@
             </div>
           </article>
 
-          <article class="exp-card exp-card-summary">
+          <article id="export-card-resumen" class="exp-card exp-card-summary">
             <div class="exp-card-head">
               <h3>Resumen ejecutivo</h3>
-              <span>Métricas y casos recientes</span>
+              <span>Resolución y casos críticos</span>
             </div>
             <div class="exp-metrics">
-              <div><span>Georreferenciados</span><strong id="export-res-georref">0%</strong></div>
+              <div><span>Tiempo promedio</span><strong id="export-res-tiempo">Sin datos</strong></div>
+              <div><span>Atrasados</span><strong id="export-res-atrasados">0</strong></div>
               <div><span>Tasa de cierre</span><strong id="export-res-cierre">0%</strong></div>
-              <div><span>Promedio diario</span><strong id="export-res-promedio">0</strong></div>
             </div>
-            <table class="exp-table">
+            <div class="exp-table-title">
+              <h4>Casos críticos sin atender</h4>
+              <span>Máximo 8</span>
+            </div>
+            <table class="exp-table exp-table-critical">
               <thead>
                 <tr>
-                  <th scope="col">Fecha</th>
-                  <th scope="col">Categoría</th>
-                  <th scope="col">Ciudadano</th>
+                  <th scope="col">Código</th>
+                  <th scope="col">Subcategoría</th>
+                  <th scope="col">Ubicación</th>
+                  <th scope="col">Días de espera</th>
                   <th scope="col">Estado</th>
                 </tr>
               </thead>
@@ -461,7 +523,7 @@
         </div>
 
         <div class="exp-col">
-          <article class="exp-card exp-card-hours">
+          <article id="export-card-horas" class="exp-card exp-card-hours">
             <div class="exp-card-head">
               <h3>Distribución por hora del día</h3>
               <span id="export-pico" class="exp-peak" hidden></span>
@@ -474,14 +536,14 @@
 
           <article class="exp-card exp-card-rankings">
             <section class="exp-rank-block">
-              <div class="exp-card-head"><h3>Zonas con mayor concentración</h3></div>
+              <div class="exp-card-head"><h3>Zonas con mayor concentración</h3><span>Cuadrícula ~500 m</span></div>
               <ol id="export-zonas" class="exp-ranking"></ol>
               <p id="export-zonas-empty" class="exp-empty" hidden>Sin datos para este filtro</p>
             </section>
             <section class="exp-rank-block">
-              <div class="exp-card-head"><h3>Ciudadanos con más reportes</h3></div>
-              <ol id="export-ciudadanos" class="exp-ranking"></ol>
-              <p id="export-ciudadanos-empty" class="exp-empty" hidden>Sin datos para este filtro</p>
+              <div class="exp-card-head"><h3>Problemas más frecuentes</h3><span>Top 5 subcategorías</span></div>
+              <ol id="export-problemas" class="exp-ranking"></ol>
+              <p id="export-problemas-empty" class="exp-empty" hidden>Sin datos para este filtro</p>
             </section>
           </article>
         </div>
@@ -516,11 +578,20 @@
               <p class="chart-empty" hidden>Sin datos para este filtro</p>
             </div>
           </article>
+
+          <article id="export-card-funcionario" class="exp-card exp-card-staff">
+            <div class="exp-card-head"><h3>Carga por funcionario</h3><span>Abiertos y cerrados</span></div>
+            <div class="exp-chart exp-chart-staff">
+              <canvas id="export-chart-funcionario"></canvas>
+              <p class="chart-empty" hidden>Sin datos para este filtro</p>
+            </div>
+          </article>
         </div>
       </div>
 
       <footer class="exp-foot">
         <span>Generado automáticamente por GANESHA</span>
+        <span id="export-nota-2" class="exp-foot-note" hidden>Información agregada. No contiene datos personales.</span>
         <span>Página 2 de 2</span>
       </footer>
     </section>
@@ -530,7 +601,7 @@
     <div class="export-status-card">
       <span class="spinner" aria-hidden="true"></span>
       <strong>Generando reporte...</strong>
-      <p>Preparando las páginas, los gráficos y el mapa.</p>
+      <p id="export-status-copy">Preparando las páginas, los gráficos y el mapa.</p>
     </div>
   </div>
 
