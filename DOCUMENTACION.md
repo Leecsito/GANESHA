@@ -90,6 +90,7 @@ GANESHA/
 ├── tests/                   # Pruebas unittest y validación de 21 casos
 │   ├── test_flujo_chat.py
 │   ├── test_viewesha_privacidad.py
+│   ├── test_cuenta.py
 │   └── validar_21_casos.py
 │
 ├── DOCUMENTACION.md
