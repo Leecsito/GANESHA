@@ -427,7 +427,7 @@ Los campos de `datos` son:
 
 ### D. Cuenta ciudadana opcional
 
-Después de registrar un reporte, el chat ofrece crear una cuenta con la cédula ya capturada y una contraseña de al menos 8 caracteres. La contraseña se guarda como hash `PBKDF2-SHA256` con sal aleatoria en `ciudadanos.password_hash`; nunca se almacena en texto plano.
+Después de registrar un reporte, el chat ofrece crear una cuenta con la cédula ya capturada y una contraseña de al menos 8 caracteres. El nombre y el correo se reutilizan del reporte/ciudadano, de modo que la cuenta solo pide cédula y contraseña. La contraseña se guarda como hash `PBKDF2-SHA256` con sal aleatoria en `ciudadanos.password_hash`; nunca se almacena en texto plano.
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
@@ -683,13 +683,13 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 1. **Saludo inicial:** invita a describir el problema con palabras; no pide categoría, urgencia ni nombre de entrada.
 2. **Envío:** al enviar, se añade el mensaje del usuario a `history`, se pinta su burbuja y aparece `"Pensando..."`.
 3. **Petición:** `fetch("/chat")` envía `{ model, messages, datos, evento }`. `evento="ubicacion_confirmada"` se usa al confirmar el mapa.
-4. **Éxito:** actualiza `datos`, reemplaza la burbuja temporal por la respuesta y muestra `modelo · N s`. Actualiza la barra de progreso y la vista previa. Si `requiere_ubicacion` es `true`, inserta la tarjeta de ubicación. Si `guardado` es `true`, muestra `✓ Reporte #N registrado`, retira la tarjeta, inserta una tarjeta visible con el `codigo_seguimiento`, guarda el resumen en el historial lateral y muestra el reporte completo en la vista previa.
+4. **Éxito:** actualiza `datos`, reemplaza la burbuja temporal por la respuesta y muestra `modelo · N s`. Actualiza la barra de progreso y la vista previa. Si `requiere_ubicacion` es `true`, inserta la tarjeta de ubicación. Si `guardado` es `true`, muestra `✓ Reporte #N registrado`, retira la tarjeta, inserta una tarjeta visible con el `codigo_seguimiento`, guarda el resumen en el historial lateral, muestra el reporte completo en la vista previa y despliega automáticamente los paneles laterales (historial y vista previa) para que el ciudadano descubra la función.
 5. **Error:** elimina las burbujas temporales, revierte `history`, devuelve el texto al input y muestra una burbuja roja.
 6. **Nuevo reporte:** reinicia `history`, `datos`, mensajes, aviso y mapa sin borrar el historial de reportes.
 7. **Barra de progreso:** solo una barra fina encima del input; calcula 11 campos ciudadanos y avanza al completarse. Al guardar pasa a 100 % y muestra “Tu reporte ha sido registrado.”.
 8. **Vista previa:** panel derecho con el reporte en borrador o generado: categoría, subcategoría, urgencia, descripción, ubicación, coordenadas, código y datos del ciudadano. En el historial resumido no se muestran datos personales.
 9. **Historial:** columna izquierda con los reportes del ciudadano. Sin sesión usa `localStorage` (`ganesha_reportes_v1`) solo con código, categoría, subcategoría, urgencia y fecha. Con sesión consulta `GET /api/cuenta/reportes` y muestra los reportes de la cuenta.
-10. **Crear cuenta:** después de guardar un reporte, si no hay sesión, aparece una invitación para crear una cuenta con la cédula ya registrada y una contraseña de al menos 8 caracteres. El modal de `Ingresar` también permite cambiar a **Crear cuenta**.
+10. **Crear cuenta:** después de guardar un reporte, si no hay sesión, aparece una invitación para crear una cuenta con la cédula ya registrada y una contraseña de al menos 8 caracteres. El modal de `Ingresar` también permite cambiar a **Crear cuenta**. El nombre y el correo se reutilizan del reporte/ciudadano; no se vuelven a pedir.
 11. **Iniciar sesión:** el área de usuario del header permite entrar con cédula y contraseña; el token se guarda en `localStorage` y se valida contra `X-Cuenta-Token`. Al iniciar sesión se cargan los reportes de la cuenta.
 12. **Tarjeta de ubicación:** se inserta debajo del mensaje cuando `requiere_ubicacion = true`; incluye buscador, mapa, GPS y confirmación.
 13. **Buscador:** consulta Nominatim con `q=<texto>, Riobamba, Ecuador`, `viewbox` de Riobamba y hasta 5 resultados.

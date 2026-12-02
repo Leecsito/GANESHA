@@ -325,7 +325,7 @@ function abrirCuenta(modo, cedula = "", fijarCedula = false) {
   cuentaTitulo.textContent = esCrear ? "Crear cuenta" : "Iniciar sesión";
   cuentaEyebrow.textContent = esCrear ? "Guarda tus reportes" : "Cuenta ciudadana";
   cuentaDesc.textContent = esCrear
-    ? "Usa tu cédula y una contraseña para guardar y consultar tus reportes."
+    ? "Usa tu cédula y una contraseña. Si ya registraste un reporte, reutilizaremos el nombre y el correo que dejaste."
     : "Ingresa con tu cédula y contraseña.";
   cuentaSubmit.textContent = esCrear ? "Crear cuenta" : "Ingresar";
   cuentaSwitch.textContent = esCrear
@@ -968,6 +968,16 @@ function alternarPanel(lado) {
   if (abrir) abrirPanel(lado === "left" ? "history" : "preview");
 }
 
+function mostrarPanelesReporte() {
+  if (window.matchMedia("(min-width: 981px)").matches) {
+    appShell.classList.remove("left-closed", "right-closed");
+    actualizarBotonesPaneles();
+    return;
+  }
+  cerrarPaneles();
+  abrirPanel("preview");
+}
+
 /* =========================================================
    Inicio y envío
    ========================================================= */
@@ -1044,7 +1054,7 @@ async function enviarTexto(texto, evento = null) {
       mostrarCodigoSeguimiento(data.codigo_seguimiento);
       mostrarInvitacionCuenta(reporte);
       mostrarAviso(data.reporte_id ? `Reporte #${data.reporte_id} registrado` : "Reporte registrado");
-      abrirPanel("preview");
+      mostrarPanelesReporte();
     } else {
       actualizarDatos();
       if (data.requiere_ubicacion) mostrarMapa();
