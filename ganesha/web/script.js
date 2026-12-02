@@ -13,6 +13,17 @@ let modoCuenta = "crear";
 const reportesCompletos = new Map();
 const STORAGE_KEY = "ganesha_reportes_v1";
 const CUENTA_KEY = "ganesha_cuenta_v1";
+const AUDIO_CONSENT_KEY = "ganesha_audio_consent_v1";
+const AUDIO_MAX_SEGUNDOS = 60;
+
+let audioStream = null;
+let audioRecorder = null;
+let audioChunks = [];
+let audioTimer = null;
+let audioInicio = 0;
+let audioCancelado = false;
+let audioTranscribiendo = false;
+let audioMime = "";
 
 const messagesEl = document.getElementById("messages");
 const avisoEl = document.getElementById("aviso");
@@ -44,6 +55,19 @@ const cuentaPassword = document.getElementById("cuenta-password");
 const cuentaError = document.getElementById("cuenta-error");
 const cuentaSubmit = document.getElementById("cuenta-submit");
 const cuentaSwitch = document.getElementById("cuenta-switch");
+
+const audioGrabarBtn = document.getElementById("audio-grabar");
+const audioEstado = document.getElementById("audio-estado");
+const audioTimerEl = document.getElementById("audio-timer");
+const audioLabelEl = document.getElementById("audio-label");
+const audioDetenerBtn = document.getElementById("audio-detener");
+const audioCancelarBtn = document.getElementById("audio-cancelar");
+const audioDialog = document.getElementById("audio-dialog");
+const audioForm = document.getElementById("audio-form");
+const audioAcepto = document.getElementById("audio-acepto");
+const audioAceptarBtn = document.getElementById("audio-aceptar");
+const audioCerrarBtn = document.getElementById("audio-cerrar");
+const audioCancelarDialogBtn = document.getElementById("audio-cancelar-dialog");
 
 const RIOBAMBA = [-1.663, -78.654];
 let mapa = null;
@@ -850,10 +874,12 @@ function showThinking() {
 
 function setBusy(value) {
   busy = value;
+  if (value) cancelarGrabacion();
   sendBtn.disabled = value;
   newReportBtn.disabled = value;
   if (geoBtn) geoBtn.disabled = value;
   if (confirmarBtn) confirmarBtn.disabled = value || datos.latitud == null;
+  actualizarBotonAudio();
 }
 
 function resumirTexto(texto, maximo = 170) {
@@ -873,6 +899,311 @@ function ocultarAviso() {
   clearTimeout(avisoTimer);
   avisoEl.classList.remove("visible");
   avisoEl.textContent = "";
+}
+
+/* =========================================================
+   Notas de voz
+   ========================================================= */
+function audioSoportado() {
+  return Boolean(
+    window.isSecureContext
+    && navigator.mediaDevices
+    && navigator.mediaDevices.getUserMedia
+    && window.MediaRecorder
+  );
+}
+
+function audioConsentido() {
+  try {
+    return sessionStorage.getItem(AUDIO_CONSENT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function guardarConsentimientoAudio() {
+  try {
+    sessionStorage.setItem(AUDIO_CONSENT_KEY, "1");
+  } catch {
+    // Si sessionStorage no está disponible, se vuelve a preguntar.
+  }
+}
+
+function abrirConsentimientoAudio() {
+  if (!audioDialog) return;
+  audioAcepto.checked = false;
+  audioAceptarBtn.disabled = true;
+  if (!audioDialog.open) audioDialog.showModal();
+  audioAcepto.focus();
+}
+
+function cerrarConsentimientoAudio() {
+  if (audioDialog && audioDialog.open) audioDialog.close();
+}
+
+function actualizarBotonAudio() {
+  if (!audioGrabarBtn) return;
+  if (!audioSoportado()) {
+    audioGrabarBtn.disabled = true;
+    audioGrabarBtn.title = "La grabación requiere HTTPS y un navegador compatible.";
+    audioGrabarBtn.setAttribute("aria-label", "Grabar nota de voz (requiere HTTPS)");
+    audioGrabarBtn.setAttribute("aria-pressed", "false");
+    return;
+  }
+  const grabando = Boolean(
+    audioRecorder && audioRecorder.state !== "inactive"
+  );
+  audioGrabarBtn.disabled = busy || audioTranscribiendo || grabando;
+  audioGrabarBtn.title = "Grabar nota de voz";
+  audioGrabarBtn.setAttribute("aria-label", "Grabar nota de voz");
+  audioGrabarBtn.setAttribute("aria-pressed", String(grabando));
+}
+
+function formatearTiempoAudio(segundos) {
+  const minutos = Math.floor(segundos / 60).toString().padStart(2, "0");
+  const resto = Math.floor(segundos % 60).toString().padStart(2, "0");
+  return `${minutos}:${resto}`;
+}
+
+function mostrarEstadoGrabacion() {
+  audioEstado.hidden = false;
+  audioEstado.classList.remove("transcribiendo");
+  audioTimerEl.hidden = false;
+  audioDetenerBtn.hidden = false;
+  audioCancelarBtn.hidden = false;
+  audioLabelEl.textContent = "Grabando…";
+}
+
+function mostrarEstadoTranscripcion() {
+  audioEstado.hidden = false;
+  audioEstado.classList.add("transcribiendo");
+  audioTimerEl.hidden = true;
+  audioDetenerBtn.hidden = true;
+  audioCancelarBtn.hidden = true;
+  audioLabelEl.textContent = "Transcribiendo…";
+}
+
+function ocultarEstadoAudio() {
+  audioEstado.hidden = true;
+  audioEstado.classList.remove("transcribiendo");
+}
+
+function detenerStreamAudio() {
+  if (!audioStream) return;
+  audioStream.getTracks().forEach((track) => track.stop());
+  audioStream = null;
+}
+
+function actualizarTimerAudio() {
+  const transcurridos = Math.min(
+    AUDIO_MAX_SEGUNDOS,
+    Math.floor((Date.now() - audioInicio) / 1000)
+  );
+  audioTimerEl.textContent = `${formatearTiempoAudio(transcurridos)} / 01:00`;
+  if (transcurridos >= AUDIO_MAX_SEGUNDOS) {
+    detenerGrabacion(false);
+  }
+}
+
+function nombreArchivoAudio() {
+  if (audioMime.includes("ogg")) return "audio.ogg";
+  if (audioMime.includes("mp4")) return "audio.m4a";
+  return "audio.webm";
+}
+
+function agregarTranscripcion(valor) {
+  const texto = (valor || "").trim();
+  if (!texto) return;
+  const actual = input.value.trimEnd();
+  input.value = actual ? `${actual} ${texto}` : texto;
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+async function transcribirAudio(blob) {
+  audioTranscribiendo = true;
+  mostrarEstadoTranscripcion();
+  actualizarBotonAudio();
+  sendBtn.disabled = true;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
+
+  try {
+    const formData = new FormData();
+    formData.append("file", blob, nombreArchivoAudio());
+    const respuesta = await fetch("/api/adjuntos/audio", {
+      method: "POST",
+      body: formData,
+      signal: controller.signal
+    });
+    const data = await respuesta.json().catch(() => ({}));
+    if (!respuesta.ok) {
+      throw new Error(
+        typeof data.detail === "string"
+          ? data.detail
+          : "No se pudo transcribir el audio."
+      );
+    }
+    if (!data.transcripcion || !String(data.transcripcion).trim()) {
+      throw new Error("No se detectó voz en el audio. Intenta de nuevo.");
+    }
+    agregarTranscripcion(data.transcripcion);
+    mostrarAviso("Transcripción lista. Revísala antes de enviar.");
+  } catch (error) {
+    let mensaje = "No se pudo transcribir el audio. Intenta de nuevo.";
+    if (error.name === "AbortError") {
+      mensaje = "La transcripción tardó demasiado. Intenta con un audio más corto.";
+    } else if (error instanceof TypeError) {
+      mensaje = "No se pudo conectar con el servidor.";
+    } else if (error.message) {
+      mensaje = error.message;
+    }
+    mostrarAviso(mensaje, "error");
+  } finally {
+    clearTimeout(timeout);
+    audioTranscribiendo = false;
+    ocultarEstadoAudio();
+    actualizarBotonAudio();
+    sendBtn.disabled = busy;
+    input.focus();
+  }
+}
+
+function finalizarGrabacion() {
+  if (audioTimer) {
+    clearInterval(audioTimer);
+    audioTimer = null;
+  }
+  const blob = new Blob(audioChunks, { type: audioMime || "audio/webm" });
+  audioChunks = [];
+  detenerStreamAudio();
+  audioRecorder = null;
+  audioGrabarBtn.setAttribute("aria-pressed", "false");
+
+  if (audioCancelado || !blob.size) {
+    ocultarEstadoAudio();
+    actualizarBotonAudio();
+    sendBtn.disabled = busy;
+    return;
+  }
+  transcribirAudio(blob);
+}
+
+function detenerGrabacion(cancelado = false) {
+  if (!audioRecorder) return;
+  audioCancelado = Boolean(cancelado);
+  if (audioTimer) {
+    clearInterval(audioTimer);
+    audioTimer = null;
+  }
+  if (audioRecorder.state !== "inactive") {
+    try {
+      audioRecorder.stop();
+    } catch {
+      cancelarGrabacion();
+    }
+  } else {
+    finalizarGrabacion();
+  }
+}
+
+function cancelarGrabacion() {
+  if (audioTimer) {
+    clearInterval(audioTimer);
+    audioTimer = null;
+  }
+  if (audioRecorder) {
+    audioCancelado = true;
+    try {
+      if (audioRecorder.state !== "inactive") audioRecorder.stop();
+    } catch {
+      // El recorder ya estaba detenido.
+    }
+  }
+  detenerStreamAudio();
+  ocultarEstadoAudio();
+  audioGrabarBtn.setAttribute("aria-pressed", "false");
+  actualizarBotonAudio();
+  sendBtn.disabled = busy;
+}
+
+async function iniciarGrabacion() {
+  if (busy || audioTranscribiendo) return;
+  if (audioRecorder && audioRecorder.state !== "inactive") return;
+  if (!audioSoportado()) {
+    mostrarAviso(
+      "La grabación requiere HTTPS y un navegador compatible.",
+      "error"
+    );
+    return;
+  }
+  if (!audioConsentido()) {
+    abrirConsentimientoAudio();
+    return;
+  }
+
+  try {
+    audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (error) {
+    let mensaje = "No se pudo acceder al micrófono.";
+    if (error && error.name === "NotAllowedError") {
+      mensaje = "Permiso de micrófono denegado. Habilítalo en el navegador e inténtalo de nuevo.";
+    } else if (error && error.name === "NotFoundError") {
+      mensaje = "No se encontró un micrófono disponible.";
+    }
+    mostrarAviso(mensaje, "error");
+    return;
+  }
+
+  const candidatos = [
+    "audio/webm;codecs=opus",
+    "audio/ogg;codecs=opus",
+    "audio/mp4"
+  ];
+  audioMime = candidatos.find((tipo) => {
+    try {
+      return window.MediaRecorder.isTypeSupported(tipo);
+    } catch {
+      return false;
+    }
+  }) || "";
+
+  if (!audioMime) {
+    detenerStreamAudio();
+    mostrarAviso(
+      "Tu navegador no permite grabar en un formato compatible.",
+      "error"
+    );
+    return;
+  }
+
+  try {
+    audioRecorder = new MediaRecorder(audioStream, { mimeType: audioMime });
+  } catch {
+    detenerStreamAudio();
+    mostrarAviso("No se pudo iniciar la grabación.", "error");
+    return;
+  }
+
+  audioChunks = [];
+  audioCancelado = false;
+  audioInicio = Date.now();
+  audioRecorder.addEventListener("dataavailable", (event) => {
+    if (event.data && event.data.size) audioChunks.push(event.data);
+  });
+  audioRecorder.addEventListener("stop", finalizarGrabacion);
+  audioRecorder.addEventListener("error", () => {
+    mostrarAviso("La grabación falló. Intenta de nuevo.", "error");
+    cancelarGrabacion();
+  });
+
+  audioRecorder.start(250);
+  mostrarEstadoGrabacion();
+  actualizarTimerAudio();
+  audioTimer = setInterval(actualizarTimerAudio, 250);
+  actualizarBotonAudio();
+  sendBtn.disabled = true;
 }
 
 function mostrarCodigoSeguimiento(codigo) {
@@ -987,6 +1318,8 @@ function mostrarPanelesReporte() {
    Inicio y envío
    ========================================================= */
 function iniciarChat() {
+  cancelarGrabacion();
+  cerrarConsentimientoAudio();
   history = [{ role: "assistant", content: SALUDO }];
   datos = datosVacios();
   reporteGuardado = null;
@@ -1098,6 +1431,28 @@ newReportBtn.addEventListener("click", () => {
   input.focus();
 });
 
+audioGrabarBtn.addEventListener("click", iniciarGrabacion);
+audioDetenerBtn.addEventListener("click", () => detenerGrabacion(false));
+audioCancelarBtn.addEventListener("click", cancelarGrabacion);
+audioAcepto.addEventListener("change", () => {
+  audioAceptarBtn.disabled = !audioAcepto.checked;
+});
+audioAceptarBtn.addEventListener("click", () => {
+  if (!audioAcepto.checked) return;
+  guardarConsentimientoAudio();
+  cerrarConsentimientoAudio();
+  iniciarGrabacion();
+});
+audioCerrarBtn.addEventListener("click", cerrarConsentimientoAudio);
+audioCancelarDialogBtn.addEventListener("click", cerrarConsentimientoAudio);
+audioDialog.addEventListener("click", (event) => {
+  if (event.target === audioDialog) cerrarConsentimientoAudio();
+});
+audioForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+});
+window.addEventListener("beforeunload", detenerStreamAudio);
+
 toggleLeftBtn.addEventListener("click", () => alternarPanel("left"));
 toggleRightBtn.addEventListener("click", () => alternarPanel("right"));
 panelOverlay.addEventListener("click", cerrarPaneles);
@@ -1182,5 +1537,6 @@ actualizarBotonesPaneles();
 cargarSesionCuenta();
 renderCuentaArea();
 iniciarChat();
+actualizarBotonAudio();
 if (sesionCuenta) cargarReportesCuenta();
 input.focus();

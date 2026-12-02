@@ -4,3 +4,7 @@ httpx
 psycopg[binary]
 python-dotenv
 websockets
+faster-whisper==1.2.1
+ctranslate2==4.9.1
+av==16.1.0
+python-multipart==0.0.20

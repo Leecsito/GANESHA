@@ -31,6 +31,8 @@
 | **Configuración** | `python-dotenv` | Carga de variables de entorno desde `.env` |
 | **Motor de IA** | Ollama (`/api/chat`) | Extracción de datos y generación de respuestas conversacionales |
 | **Modelo fijo del chat** | `qwen2.5:3b` | Único modelo usado por el frontend ciudadano; la API admite otro `model` si se invoca directamente |
+| **Transcripción de voz** | `faster-whisper==1.2.1` + `CTranslate2==4.9.1` + `PyAV==16.1.0` | Transcripción local de notas de voz en CPU; el audio no se persiste |
+| **Carga multipart** | `python-multipart==0.0.20` | Recepción del archivo de audio en `POST /api/adjuntos/audio` |
 | **Frontend** | HTML5 + CSS3 + JavaScript vanilla + Leaflet + Chart.js + html2canvas/jsPDF (exportación del dashboard) | Chat ciudadano, login/geoportal/dashboard administrativo y portal público |
 | **Base de datos relacional** | PostgreSQL | Persistencia de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados |
 | **Control de versiones** | Git / GitHub | Repositorio `Leecsito/GANESHA` |
@@ -92,10 +94,11 @@ GANESHA/
 │   ├── migracion_cuenta_ciudadano.sql
 │   └── seed_test.sql
 │
-├── tests/                   # Pruebas unittest y validación de 21 casos
+├── tests/                   # Pruebas unittest, audio y validación de 21 casos
 │   ├── test_flujo_chat.py
 │   ├── test_viewesha_privacidad.py
 │   ├── test_cuenta.py
+│   ├── test_audio.py
 │   └── validar_21_casos.py
 │
 ├── DOCUMENTACION.md
@@ -118,6 +121,7 @@ GANESHA/
 | `viewesha/web/` | Portal público y consulta "Mi reporte" | Sí |
 | `db/` | Esquema, migraciones y seed de prueba | Sí |
 | `tests/` | Pruebas `unittest` y validación de 21 casos | Sí |
+| `tests/test_audio.py` | Pruebas del endpoint de notas de voz, sin modelo real ni PostgreSQL | Sí |
 | `INFORME_FINAL.md` | Informe de implementación y validación | Sí |
 | `requirements.txt` | Dependencias de Python | Sí |
 | `.env` | Secreto `DB_PASSWORD` | **No** (ignorado por `.gitignore`) |
@@ -214,6 +218,12 @@ Entrada
 | `BASE_DIR` | Directorio de `ganesha/main.py` | Base para resolver `web/` |
 | `WEB_DIR` | `BASE_DIR / "web"` | Carpeta del frontend ciudadano |
 | `OLLAMA_URL` | `http://127.0.0.1:11434/api/chat` | Endpoint de chat de Ollama (IPv4 para evitar problemas con `::1`) |
+| `WHISPER_MODELO` / `WHISPER_DEVICE` / `WHISPER_COMPUTE_TYPE` | `small` / `cpu` / `int8` | Modelo y ejecución de transcripción local |
+| `WHISPER_DOWNLOAD_ROOT` | `WHISPER_DOWNLOAD_ROOT` o `None` | Carpeta opcional de caché del modelo; si no se define, usa Hugging Face |
+| `VOCABULARIO_RIOBAMBA` | Tupla de términos locales | Prompt inicial para mejorar nombres de calles y problemas |
+| `AUDIO_MAX_BYTES` / `AUDIO_MIN_SEGUNDOS` / `AUDIO_MAX_SEGUNDOS` | `10 MB` / `1` / `60` | Límites del audio |
+| `AUDIO_RATE_LIMITE` / `AUDIO_RATE_VENTANA` | `10` / `3600` | Rate limit por IP en memoria |
+| `AUDIO_TEMP_PREFIX` | `ganesha-audio-` | Prefijo del temporal que se elimina siempre |
 | `DB_CONFIG` | En `comun/db.py` | Configuración compartida de PostgreSQL; password desde `.env` |
 | `ALFABETO_CODIGO` | `ABCDEFGHJKMNPQRSTUVWXYZ23456789` | Alfabeto sin 0/O ni 1/I/L para el código de seguimiento |
 | `LARGO_CODIGO` | `10` | Diez caracteres públicos, separados como `XXXXX-XXXXX` |
@@ -247,6 +257,13 @@ Entrada
 | `base_urgencia(catalogo, categoria, subcategoria)` | Lee `urgencia_base` de la subcategoría |
 | `en_riobamba(lat, lon)` | Comprueba que una coordenada esté dentro del área de Riobamba |
 | `reverse_geocodificar(lat, lon)` | Obtiene una referencia textual desde el punto GPS/mapa |
+| `_formato_audio_valido(contenedor, codec)` | Acepta WebM/OGG con Opus y MP4/M4A con AAC por contenido |
+| `_validar_duracion(duracion)` | Exige entre 1 y 60 segundos |
+| `_guardar_temporal(data)` | Escribe el audio en un temporal fuera del repositorio |
+| `_decodificar_audio(ruta)` | Decodifica con PyAV a 16 kHz mono y valida el formato |
+| `_cargar_modelo_whisper()` | Carga perezosa y única de `faster-whisper small`; si falla, el texto sigue funcionando |
+| `_transcribir_audio(data)` | Transcribe en español y elimina el temporal en `finally` |
+| `_permitir_audio(ip)` | Rate limit de 10 audios por IP cada hora |
 | `coordenada(valor, limite)` | Convierte latitud/longitud a número y valida su rango |
 | `datos_vacios()` | Devuelve el estado inicial con listas, diccionarios y banderas |
 | `cargar_catalogo()` | Consulta categorías/subcategorías y genera texto, nombres y `urgencia_base` |
@@ -275,6 +292,7 @@ Entrada
 | `GET` | `/ganesha.svg` | Isotipo oficial para el encabezado y el favicon | SVG |
 | `GET` | `/style.css`, `/script.js` | Archivos del frontend ciudadano | CSS / JS |
 | `POST` | `/chat` | Carga catálogo, detecta emergencia/alcance, extrae hechos, pregunta una cosa por turno y guarda si está listo; devuelve el código de seguimiento | JSON |
+| `POST` | `/api/adjuntos/audio` | Recibe una nota de voz multipart, la transcribe localmente y devuelve el texto; el audio no se persiste | JSON |
 | `GET` | `/docs` | Swagger UI automática de FastAPI | HTML |
 | `GET` | `/redoc` | ReDoc automática de FastAPI | HTML |
 
@@ -442,6 +460,30 @@ Después de registrar un reporte, el chat ofrece crear una cuenta con la cédula
 | `GET` | `/api/cuenta/reportes` | Devuelve los reportes del ciudadano autenticado |
 
 El token es aleatorio, se guarda en memoria del proceso y dura 8 horas con renovación por uso. El frontend lo conserva en `localStorage` (`ganesha_cuenta_v1`). **Limitación:** al reiniciar el backend se pierden las sesiones y no hay verificación externa de identidad; es una cuenta de prototipo.
+
+### E. API de audio
+
+`POST /api/adjuntos/audio` recibe `multipart/form-data` con el campo `file`. Formatos aceptados por contenido: **WebM/Opus, OGG/Opus y MP4/M4A/AAC**. Límite: **10 MB** y **1–60 s**.
+
+```json
+{
+  "transcripcion": "Hay un bache en la Avenida Daniel León Borja.",
+  "duracion": 12.34,
+  "seconds": 6.21
+}
+```
+
+| Código | Condición | `detail` |
+|--------|-----------|----------|
+| `200` | Transcripción correcta | Texto, duración y tiempo total |
+| `413` | Supera 10 MB | `El audio supera el límite de 10 MB.` |
+| `415` | Formato no admitido por contenido | `Formato de audio no admitido...` |
+| `422` | Duración fuera de 1–60 s | `El audio debe durar entre 1 y 60 segundos.` |
+| `422` | Sin voz detectable | `No se detectó voz en el audio. Intenta de nuevo.` |
+| `429` | Más de 10 audios por IP en una hora | `Límite de audios alcanzado...` |
+| `503` | Modelo o PyAV no disponibles | `La transcripción no está disponible` |
+
+El audio se procesa en un temporal que se elimina en `finally`; **nunca se guarda en PostgreSQL ni se sirve como archivo**. La transcripción se devuelve al frontend para que el ciudadano la edite y la envíe como texto normal. El endpoint usa `asyncio.Semaphore(1)` y `run_in_executor` para no bloquear el servidor.
 
 ---
 
@@ -664,6 +706,13 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | `mapaCard` | ELEMENT \| NULL | Tarjeta de ubicación creada dinámicamente cuando `requiere_ubicacion = true` |
 | `mapa` | OBJECT \| NULL | Instancia de Leaflet de la tarjeta de ubicación |
 | `marcador` | OBJECT \| NULL | Marcador del punto elegido por el usuario |
+| `audioStream` | MEDIASTREAM \| NULL | Flujo del micrófono; se detiene siempre al terminar o cancelar |
+| `audioRecorder` | MEDIARECORDER \| NULL | Grabador activo |
+| `audioChunks` | ARRAY | Fragmentos Blob de la grabación |
+| `audioTimer` / `audioInicio` | TIMER / NUMBER | Contador y marca de inicio de la grabación |
+| `audioCancelado` | BOOLEAN | Indica que la grabación se descartó |
+| `audioTranscribiendo` | BOOLEAN | Bloquea el micrófono y el envío mientras se transcribe |
+| `audioMime` | TEXT | Formato elegido con `MediaRecorder.isTypeSupported` |
 
 `datosVacios()` devuelve el estado inicial:
 
@@ -702,6 +751,10 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 15. **Botón 📍:** usa `navigator.geolocation`; si no hay dirección, el backend obtiene una etiqueta con geocodificación inversa.
 16. **Confirmar ubicación:** envía `evento="ubicacion_confirmada"` con el texto “Ya marqué el punto en el mapa.”; el backend lo trata como evento, no como relato.
 17. **Paneles laterales:** dos iconos flotantes en las esquinas del workspace ocultan o muestran el historial y la vista previa. El chat conserva su ancho y posición central; por debajo de 980 px los paneles se abren como laterales deslizantes.
+18. **Nota de voz:** el botón 🎙️ pide consentimiento la primera vez y guarda la aceptación en `sessionStorage` (`ganesha_audio_consent_v1`). Si el navegador no tiene `MediaRecorder`, no hay `getUserMedia` o el contexto no es seguro, el botón queda deshabilitado con un tooltip que exige HTTPS/localhost.
+19. **Grabación:** usa `getUserMedia` + `MediaRecorder` con el primer formato soportado entre WebM/Opus, OGG/Opus y MP4. Muestra “Grabando…”, punto rojo y contador `00:12 / 01:00`; se detiene sola a los 60 s y ofrece **Detener** y **Cancelar**.
+20. **Transcripción:** al detener, envía el Blob a `POST /api/adjuntos/audio` con `AbortController` de 60 s, muestra “Transcribiendo…”, coloca el texto al final del input y le da foco. **Nunca se envía automáticamente**; si el input tenía texto, lo conserva y agrega la transcripción.
+21. **Errores de audio:** permiso denegado, micrófono inexistente, formato no soportado, falta de voz, límite de 10 audios/hora, servicio no disponible o timeout se muestran como aviso amable. `Nuevo reporte` cancela la grabación y libera el micrófono.
 
 ### C. Detalles de interfaz
 
@@ -723,10 +776,13 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | Avisos | Icono `✓` solo para éxito; `!` para errores o advertencias |
 | Burbujas | `textContent` en lugar de `innerHTML` para evitar inyección de HTML |
 | Responsive | Tres columnas en escritorio; historial y vista previa como paneles laterales por debajo de 980 px |
-| Accesibilidad | `aria-live="polite"` en mensajes y avisos, `aria-label` en la barra de progreso y en los paneles |
+| Botón 🎙️ | Graba una nota de voz; `aria-label`, `aria-pressed` y deshabilitado si falta HTTPS/soporte o si el chat está ocupado |
+| Estado de audio | Punto rojo, contador `00:00 / 01:00`, “Grabando…”, “Transcribiendo…”, Detener y Cancelar |
+| Consentimiento de audio | Modal con el texto aprobado, casilla “He leído y acepto” y botones “Acepto y grabar” / “Cancelar” |
+| Accesibilidad | `aria-live="polite"` en mensajes, avisos y estado de audio; `aria-label` en la barra de progreso, paneles y micrófono |
 
 > [!NOTE]
-> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial de mensajes y los datos en curso. Sin sesión, el historial lateral solo conserva un resumen no sensible de los reportes generados (código, categoría, subcategoría, urgencia y fecha). Con sesión, los reportes se consultan desde PostgreSQL con el token de cuenta. La persistencia real está en PostgreSQL: `ciudadanos` y `reportes`. El geoportal y el dashboard del puerto 8001 y el portal público del puerto 8002 consultan las mismas tablas.
+> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial de mensajes y los datos en curso. Sin sesión, el historial lateral solo conserva un resumen no sensible de los reportes generados (código, categoría, subcategoría, urgencia y fecha). Con sesión, los reportes se consultan desde PostgreSQL con el token de cuenta. La persistencia real está en PostgreSQL: `ciudadanos` y `reportes`. El geoportal y el dashboard del puerto 8001 y el portal público del puerto 8002 consultan las mismas tablas. La aceptación del consentimiento de audio se guarda en `sessionStorage` (`ganesha_audio_consent_v1`) y se pierde al cerrar la pestaña; el audio nunca se persiste.
 
 ---
 
@@ -750,6 +806,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 16. **Sin historial en el alta:** el chat no escribe en `historial_estados` porque `funcionario_id` es `NOT NULL`.
 17. **Privacidad pública:** `viewesha` solo lee y nunca devuelve cédula, nombre, contactos, ids numéricos, funcionario ni descripción completa en el panel. La consulta por código + últimos 4 de cédula sí muestra la descripción solo al dueño del reporte.
 18. **Cuenta ciudadana opcional:** después de guardar se ofrece crear una cuenta con la cédula ya registrada y una contraseña. Se almacena PBKDF2-SHA256 con sal; el login devuelve un token en memoria que permite consultar solo los reportes del propio ciudadano.
+19. **Audio no persistente y transcripción editable:** la nota de voz se transcribe en local, el archivo de audio se elimina siempre y solo se conserva el texto que el ciudadano decide enviar. La transcripción se agrega al input, nunca se envía sola y puede corregirse. La ubicación no depende del texto de la dirección: el punto se marca en el mapa o se obtiene con GPS activo.
 
 ---
 
@@ -812,6 +869,10 @@ python -m venv venv
 
 # 3. Instalar dependencias
 pip install -r requirements.txt
+
+# Fase 1: incluye faster-whisper, CTranslate2, PyAV y python-multipart.
+# El modelo "small" se descarga en el primer uso y queda en la caché de
+# Hugging Face; para producción se recomienda predescargarlo.
 ```
 
 ### C. Configurar PostgreSQL
@@ -923,7 +984,7 @@ ollama pull qwen2.5:3b
 ```
 
 > [!NOTE]
-> El proyecto usa salida estructurada (`format` con JSON Schema). Se recomienda **Ollama 0.5 o superior**; las versiones actuales ya lo incluyen.
+> El proyecto usa salida estructurada (`format` con JSON Schema). Se recomienda **Ollama 0.40.18 o superior**; es la versión validada en la Fase 0.
 
 #### Otros modelos para llamadas directas a la API
 
@@ -955,6 +1016,18 @@ ollama list
 
 > [!NOTE]
 > La primera respuesta de un modelo puede tardar más porque Ollama debe cargarlo en memoria. Las siguientes suelen ser más rápidas.
+
+#### Transcripción local de audio
+
+La Fase 1 usa `faster-whisper==1.2.1` con `CTranslate2==4.9.1`, `PyAV==16.1.0` y el modelo `small` en CPU (`int8`). No usa Ollama para audio. El modelo se descarga en el primer uso; para un servidor sin internet, predescargarlo y definir `WHISPER_DOWNLOAD_ROOT` con la carpeta de caché.
+
+```bash
+# Opcional: forzar una carpeta de caché local del modelo
+set WHISPER_DOWNLOAD_ROOT=D:\modelos\whisper
+```
+
+> [!IMPORTANT]
+> No actualizar `av` a 19.x: `faster-whisper==1.2.1` falla con `metadata_errors`. La versión fijada es `av==16.1.0`.
 
 ### E. Ejecutar las aplicaciones
 
@@ -1032,6 +1105,15 @@ curl -X POST http://127.0.0.1:8000/chat \
 | `DB_CONFIG["user"]` | `comun/db.py` | `postgres` | Usuario de PostgreSQL |
 | `DB_CONFIG["connect_timeout"]` | `comun/db.py` | `5` s | Timeout de conexión a la base de datos |
 | `OLLAMA_URL` | `ganesha/main.py` | `http://127.0.0.1:11434/api/chat` | Endpoint de Ollama (IPv4) |
+| `WHISPER_MODELO` | `ganesha/main.py` | `small` | Modelo de transcripción local |
+| `WHISPER_DEVICE` / `WHISPER_COMPUTE_TYPE` | `ganesha/main.py` | `cpu` / `int8` | Ejecución de faster-whisper |
+| `WHISPER_DOWNLOAD_ROOT` | `ganesha/main.py` | `None` | Carpeta opcional de caché; si no se define, usa Hugging Face |
+| `VOCABULARIO_RIOBAMBA` | `ganesha/main.py` | Tupla de términos | Prompt inicial de vocabulario local |
+| `AUDIO_MAX_BYTES` | `ganesha/main.py` | `10485760` | Límite de 10 MB |
+| `AUDIO_MIN_SEGUNDOS` / `AUDIO_MAX_SEGUNDOS` | `ganesha/main.py` | `1` / `60` | Duración válida |
+| `AUDIO_RATE_LIMITE` / `AUDIO_RATE_VENTANA` | `ganesha/main.py` | `10` / `3600` | Rate limit por IP |
+| `AUDIO_TEMP_PREFIX` | `ganesha/main.py` | `ganesha-audio-` | Prefijo del temporal eliminado siempre |
+| `AUDIO_SEMAFORO` | `ganesha/main.py` | `asyncio.Semaphore(1)` | Una transcripción a la vez |
 | `NOMINATIM_REVERSE_URL` | `ganesha/main.py` | `https://nominatim.openstreetmap.org/reverse` | Etiqueta textual para un punto GPS (opcional) |
 | Buscador de direcciones | `ganesha/web/script.js` | `https://nominatim.openstreetmap.org/search` | Búsqueda de direcciones desde la tarjeta del mapa |
 | `viewbox` del buscador | `ganesha/web/script.js` | `-78.75,-1.60,-78.58,-1.75` | Limita los resultados al área de Riobamba |
@@ -1060,14 +1142,14 @@ curl -X POST http://127.0.0.1:8000/chat \
 
 ## 11. Deuda Técnica y Buenas Prácticas
 
-1. **Dependencias sin versionar:** `requirements.txt` no fija versiones. Se recomienda anclar versiones (`fastapi==...`, `psycopg[binary]==...`) para reproducibilidad.
+1. **Dependencias parcialmente versionadas:** `requirements.txt` fija `faster-whisper`, `CTranslate2`, `av` y `python-multipart`; el resto sigue sin versión. Se recomienda anclar también `fastapi`, `psycopg[binary]`, `httpx` y `uvicorn` para reproducibilidad.
 2. **Credenciales parcialmente hardcodeadas:** solo la contraseña se lee de `.env`; host, puerto, base de datos y usuario están en el código. Migrar todo a variables de entorno facilitaría despliegues.
 3. **Autenticación de demostración:** el chat y `viewesha` son públicos por diseño. La gestión de `admisha` exige `X-Funcionario-Id` y valida que el funcionario exista, pero no hay token firmado: el header puede falsificarse. Es aceptable para uso local, no para exposición pública.
 4. **Sin CORS configurado:** cada frontend se sirve desde el mismo origen que su API. Si se separa el frontend, será necesario añadir `CORSMiddleware`.
-5. **Rate limiting limitado:** solo `viewesha` limita los intentos de "Mi reporte" (8 por IP cada 10 minutos, en memoria); el chat y los endpoints administrativos no tienen límite de peticiones.
+5. **Rate limiting limitado:** `viewesha` limita los intentos de "Mi reporte" (8 por IP cada 10 minutos, en memoria) y el endpoint de audio limita 10 audios por IP cada hora, también en memoria; el chat y los endpoints administrativos no tienen límite de peticiones.
 6. **Sin logs ni auditoría:** no se registran peticiones ni errores. Las tablas nuevas sí tienen marcas de tiempo (`creado_en`, `cambiado_en`), pero no existe logging de aplicación ni auditoría de accesos.
 7. **Sin migraciones ni ORM:** el esquema se creó manualmente y ahora está versionado en `db/schema.sql`; no hay herramienta de migraciones (Alembic/Flyway) ni ORM.
-8. **Pruebas automatizadas:** `tests/` usa `unittest` sin dependencias nuevas y simula Ollama/PostgreSQL para cubrir clasificación, urgencia, preguntas, emergencias, “Otros”, guardado, generación del código de seguimiento y privacidad de `viewesha`. La validación manual de los 21 casos está en `INFORME_FINAL.md`; la prueba real con Ollama depende de que el servicio esté corriendo.
+8. **Pruebas automatizadas:** `tests/` usa `unittest` y simula Ollama/PostgreSQL para cubrir clasificación, urgencia, preguntas, emergencias, “Otros”, guardado, generación del código de seguimiento y privacidad de `viewesha`. `tests/test_audio.py` cubre tamaño, duración, formato, falta de voz, temporal, rate limit y contrato del endpoint. La validación manual de los 21 casos está en `INFORME_FINAL.md`; la prueba real con Ollama depende de que el servicio esté corriendo.
 9. **Estado duplicado en el cliente:** `history` y `datos` viven solo en memoria; recargar la página pierde todo. Si se requiere continuidad, habría que persistir el estado o la sesión.
 10. **Marcador de protocolo:** `mensajes_persona_actual()` corta en cualquier mensaje del asistente que contenga `"Reporte registrado"`, no solo al inicio. Si se cambia el cierre, debe conservarse esa subcadena o actualizarse el frontend y el backend a la vez.
 11. **Latencia de dos llamadas:** cada turno puede hacer una extracción y una redacción. Si la redacción no cumple las validaciones, se usa la pregunta determinista y no se duplica la espera con una tercera llamada.
@@ -1085,6 +1167,8 @@ curl -X POST http://127.0.0.1:8000/chat \
 23. **Historial del chat sin sesión:** guarda en `localStorage` solo un resumen no sensible de los reportes (código, categoría, subcategoría, urgencia y fecha). Con cuenta, el historial se consulta desde PostgreSQL y el detalle completo vive en la respuesta autenticada.
 24. **Cuenta ciudadana de prototipo:** las contraseñas usan PBKDF2-SHA256 y el token es aleatorio, pero se guarda en memoria y el frontend lo conserva en `localStorage`. Al reiniciar el backend se pierden las sesiones; no hay recuperación de contraseña, verificación de correo ni cookies HttpOnly. No usar tal cual en producción.
 25. **Confianza de visión no calibrada:** en la Fase 0, `qwen3-vl:2b-instruct` devolvió 0,95 para imágenes relacionadas, 0,85 para una mascota no relacionada y 0,50 para un paisaje no relacionado. Al implementar, `confianza` debe definirse como la **probabilidad estimada de que la imagen se relacione con el reporte**, calibrarse con un conjunto etiquetado y combinarse con reglas deterministas; no debe usarse sola para aceptar o rechazar.
+26. **Rate limit de audio en memoria:** `AUDIO_INTENTOS` limita 10 audios por IP cada hora, pero se reinicia al reiniciar el proceso, no se comparte entre workers y usa `request.client.host` (puede ser la IP del proxy). Para producción, moverlo a Redis o a la base y confiar en el proxy para la IP real.
+27. **Precisión del STT con nombres de calles:** en la Fase 0, `faster-whisper small` transcribió correctamente el problema general, pero confundió nombres propios y calles. La transcripción es editable y la ubicación se marca en el mapa o con GPS activo, por lo que el error de dirección no bloquea el reporte; aun así, conviene ampliar `VOCABULARIO_RIOBAMBA` solo con nombres validados por el municipio.
 
 ---
 

@@ -59,7 +59,15 @@
           <p id="progress-status" class="progress-status" hidden>Tu reporte ha sido registrado.</p>
         </div>
 
+        <div id="audio-estado" class="audio-estado" hidden aria-live="polite">
+          <span class="audio-dot" aria-hidden="true"></span>
+          <span id="audio-timer" class="audio-timer">00:00 / 01:00</span>
+          <span id="audio-label" class="audio-label">Grabando…</span>
+          <button id="audio-detener" class="audio-accion" type="button">Detener</button>
+          <button id="audio-cancelar" class="audio-accion audio-secondary" type="button">Cancelar</button>
+        </div>
         <form id="form">
+          <button id="audio-grabar" class="composer-icon" type="button" aria-label="Grabar nota de voz" aria-pressed="false" title="Grabar nota de voz">🎙️</button>
           <input id="input" type="text" placeholder="Escribe un mensaje..." autocomplete="off" aria-label="Mensaje para GANESHA">
           <button id="send" type="submit">Enviar</button>
         </form>
@@ -108,6 +116,29 @@
         <button id="cuenta-cancelar" type="button" class="cuenta-secondary">Cancelar</button>
       </div>
       <button id="cuenta-switch" class="cuenta-switch" type="button">¿No tienes cuenta? Crear cuenta</button>
+    </form>
+  </dialog>
+
+  <dialog id="audio-dialog" class="cuenta-dialog audio-dialog">
+    <form id="audio-form" method="dialog">
+      <div class="cuenta-dialog-head">
+        <div>
+          <p class="cuenta-eyebrow">Nota de voz</p>
+          <h2>Antes de grabar un audio</h2>
+        </div>
+        <button id="audio-cerrar" class="panel-close" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <p class="cuenta-desc">
+        El audio se transcribirá automáticamente y el archivo de audio se eliminará al terminar. Solo se guardará el texto de la transcripción, que podrás revisar y editar antes de enviarlo. No incluyas datos de terceros ni documentos. Puedes continuar escribiendo si prefieres no grabar.
+      </p>
+      <label class="audio-consent" for="audio-acepto">
+        <input id="audio-acepto" type="checkbox">
+        <span>He leído y acepto</span>
+      </label>
+      <div class="cuenta-actions">
+        <button id="audio-aceptar" type="button" disabled>Acepto y grabar</button>
+        <button id="audio-cancelar-dialog" type="button" class="cuenta-secondary">Cancelar</button>
+      </div>
     </form>
   </dialog>
 

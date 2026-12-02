@@ -4,8 +4,10 @@ import asyncio
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
+import tempfile
 import threading
 import time
 import unicodedata
@@ -14,7 +16,7 @@ from pathlib import Path
 
 import httpx
 import psycopg
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -25,6 +27,56 @@ BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
+
+# --- Notas de voz (Fase 1) ---
+WHISPER_MODELO = "small"
+WHISPER_DEVICE = "cpu"
+WHISPER_COMPUTE_TYPE = "int8"
+WHISPER_DOWNLOAD_ROOT = os.getenv("WHISPER_DOWNLOAD_ROOT") or None
+VOCABULARIO_RIOBAMBA = (
+    "Riobamba",
+    "Daniel León Borja",
+    "Primera Constituyente",
+    "Lizarzaburu",
+    "Bypass Norte",
+    "Juan de Velasco",
+    "bache",
+    "alcantarilla",
+    "desagüe",
+    "luminaria",
+    "basura",
+    "acera",
+)
+AUDIO_MAX_BYTES = 10 * 1024 * 1024
+AUDIO_MIN_SEGUNDOS = 1.0
+AUDIO_MAX_SEGUNDOS = 60.0
+AUDIO_RATE_LIMITE = 10
+AUDIO_RATE_VENTANA = 60 * 60
+AUDIO_TEMP_PREFIX = "ganesha-audio-"
+
+AUDIO_INTENTOS: dict[str, list[float]] = {}
+AUDIO_LOCK = threading.Lock()
+AUDIO_SEMAFORO = asyncio.Semaphore(1)
+
+_WHISPER_MODELO = None
+_WHISPER_ERROR = None
+_WHISPER_LOCK = threading.Lock()
+
+
+class AudioNoDisponible(Exception):
+    """El modelo o PyAV no están disponibles."""
+
+
+class AudioFormatoInvalido(Exception):
+    """El contenido no es un audio permitido."""
+
+
+class AudioDuracionInvalida(Exception):
+    """El audio no cumple el rango de duración."""
+
+
+class AudioSinVoz(Exception):
+    """El audio no contiene voz reconocible."""
 
 # Alfabeto sin caracteres ambiguos (sin 0/O, 1/I/L) para el código público.
 ALFABETO_CODIGO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -3330,6 +3382,226 @@ async def reverse_geocodificar(lat: float, lon: float) -> str | None:
     if not isinstance(data, dict):
         return None
     return texto_limpio(data.get("display_name"))
+
+
+def _formato_audio_valido(contenedor: str, codec: str) -> bool:
+    """Acepta WebM/OGG con Opus y MP4/M4A con AAC, por contenido."""
+    formatos = set((contenedor or "").lower().replace(" ", "").split(","))
+    codec = (codec or "").lower()
+    if codec == "opus":
+        return bool(formatos & {"webm", "matroska", "ogg"})
+    if codec in {"aac", "mp4a"}:
+        return bool(formatos & {"mp4", "mov", "m4a"})
+    return False
+
+
+def _validar_duracion(duracion: float) -> None:
+    if not (AUDIO_MIN_SEGUNDOS <= duracion <= AUDIO_MAX_SEGUNDOS):
+        raise AudioDuracionInvalida
+
+
+def _guardar_temporal(data: bytes) -> Path:
+    """Escribe el audio en un temporal que el llamador debe eliminar."""
+    with tempfile.NamedTemporaryFile(
+        prefix=AUDIO_TEMP_PREFIX, suffix=".audio", delete=False
+    ) as temporal:
+        temporal.write(data)
+        return Path(temporal.name)
+
+
+def _decodificar_audio(ruta: Path):
+    """Decodifica el contenido con PyAV a un array float32 de 16 kHz mono."""
+    try:
+        import av
+        import numpy as np
+    except Exception as error:
+        raise AudioNoDisponible from error
+
+    try:
+        with av.open(str(ruta)) as contenedor:
+            if not contenedor.streams.audio:
+                raise AudioFormatoInvalido
+            flujo = contenedor.streams.audio[0]
+            if not _formato_audio_valido(
+                contenedor.format.name, flujo.codec_context.name
+            ):
+                raise AudioFormatoInvalido
+
+            duracion_contenedor = (
+                contenedor.duration / av.time_base
+                if contenedor.duration is not None
+                else None
+            )
+            if duracion_contenedor and duracion_contenedor > AUDIO_MAX_SEGUNDOS + 1:
+                raise AudioDuracionInvalida
+
+            remuestreador = av.AudioResampler(
+                format="s16", layout="mono", rate=16000
+            )
+            partes = []
+            total = 0
+            max_muestras = int((AUDIO_MAX_SEGUNDOS + 1) * 16000)
+            for frame in contenedor.decode(flujo):
+                for salida in remuestreador.resample(frame):
+                    parte = salida.to_ndarray().reshape(-1)
+                    partes.append(parte)
+                    total += len(parte)
+                    if total > max_muestras:
+                        raise AudioDuracionInvalida
+            for salida in remuestreador.resample(None) or []:
+                parte = salida.to_ndarray().reshape(-1)
+                partes.append(parte)
+                total += len(parte)
+            if not partes or total == 0:
+                raise AudioFormatoInvalido
+            audio = np.concatenate(partes).astype(np.float32) / 32768.0
+    except (AudioNoDisponible, AudioFormatoInvalido, AudioDuracionInvalida):
+        raise
+    except Exception as error:
+        raise AudioFormatoInvalido from error
+
+    duracion = len(audio) / 16000.0
+    _validar_duracion(duracion)
+    return audio, duracion
+
+
+def _cargar_modelo_whisper():
+    """Carga el modelo una sola vez; si falla, el chat de texto sigue vivo."""
+    global _WHISPER_MODELO, _WHISPER_ERROR
+    if _WHISPER_MODELO is not None:
+        return _WHISPER_MODELO
+    with _WHISPER_LOCK:
+        if _WHISPER_MODELO is not None:
+            return _WHISPER_MODELO
+        if _WHISPER_ERROR is not None:
+            raise AudioNoDisponible
+        try:
+            from faster_whisper import WhisperModel
+
+            opciones = {
+                "device": WHISPER_DEVICE,
+                "compute_type": WHISPER_COMPUTE_TYPE,
+                "cpu_threads": 4,
+            }
+            if WHISPER_DOWNLOAD_ROOT:
+                opciones["download_root"] = WHISPER_DOWNLOAD_ROOT
+            _WHISPER_MODELO = WhisperModel(WHISPER_MODELO, **opciones)
+        except Exception as error:
+            _WHISPER_ERROR = type(error).__name__
+            raise AudioNoDisponible from error
+    return _WHISPER_MODELO
+
+
+def _transcribir_audio(data: bytes) -> dict:
+    """Guarda un temporal, decodifica y transcribe; siempre borra el temporal."""
+    ruta = _guardar_temporal(data)
+    try:
+        audio, duracion = _decodificar_audio(ruta)
+        modelo = _cargar_modelo_whisper()
+        segmentos, _info = modelo.transcribe(
+            audio,
+            language="es",
+            vad_filter=True,
+            beam_size=5,
+            initial_prompt=(
+                "Vocabulario local: "
+                + ", ".join(VOCABULARIO_RIOBAMBA)
+                + "."
+            ),
+            condition_on_previous_text=False,
+            task="transcribe",
+        )
+        textos = [
+            (getattr(segmento, "text", "") or "").strip()
+            for segmento in segmentos
+        ]
+        texto = " ".join(texto for texto in textos if texto).strip()
+        if not texto:
+            raise AudioSinVoz
+        return {"transcripcion": texto, "duracion": round(duracion, 2)}
+    finally:
+        try:
+            ruta.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _permitir_audio(ip: str) -> bool:
+    """10 audios por IP cada hora; el estado se pierde al reiniciar."""
+    ahora = time.monotonic()
+    with AUDIO_LOCK:
+        recientes = [
+            marca
+            for marca in AUDIO_INTENTOS.get(ip, [])
+            if ahora - marca < AUDIO_RATE_VENTANA
+        ]
+        if len(recientes) >= AUDIO_RATE_LIMITE:
+            AUDIO_INTENTOS[ip] = recientes
+            return False
+        recientes.append(ahora)
+        AUDIO_INTENTOS[ip] = recientes
+        return True
+
+
+@app.post("/api/adjuntos/audio")
+async def transcribir_audio(
+    request: Request, file: UploadFile = File(...)
+):
+    """Transcribe una nota de voz; el audio nunca se persiste."""
+    inicio = time.perf_counter()
+    ip = request.client.host if request.client else "desconocida"
+    if not _permitir_audio(ip):
+        raise HTTPException(
+            status_code=429,
+            detail="Límite de audios alcanzado. Intenta de nuevo más tarde.",
+        )
+
+    try:
+        data = await file.read(AUDIO_MAX_BYTES + 1)
+    finally:
+        await file.close()
+
+    if not data:
+        raise HTTPException(status_code=422, detail="El audio está vacío.")
+    if len(data) > AUDIO_MAX_BYTES:
+        raise HTTPException(
+            status_code=413, detail="El audio supera el límite de 10 MB."
+        )
+
+    try:
+        async with AUDIO_SEMAFORO:
+            loop = asyncio.get_running_loop()
+            resultado = await loop.run_in_executor(
+                None, _transcribir_audio, data
+            )
+    except AudioNoDisponible:
+        raise HTTPException(
+            status_code=503, detail="La transcripción no está disponible"
+        )
+    except AudioFormatoInvalido:
+        raise HTTPException(
+            status_code=415,
+            detail=(
+                "Formato de audio no admitido. Usa WebM/Opus, "
+                "OGG/Opus o MP4/M4A."
+            ),
+        )
+    except AudioDuracionInvalida:
+        raise HTTPException(
+            status_code=422,
+            detail="El audio debe durar entre 1 y 60 segundos.",
+        )
+    except AudioSinVoz:
+        raise HTTPException(
+            status_code=422,
+            detail="No se detectó voz en el audio. Intenta de nuevo.",
+        )
+
+    return {
+        "transcripcion": resultado["transcripcion"],
+        "duracion": resultado["duracion"],
+        "seconds": round(time.perf_counter() - inicio, 2),
+    }
 
 
 @app.post("/chat")
