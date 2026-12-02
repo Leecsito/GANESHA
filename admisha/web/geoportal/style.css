@@ -859,13 +859,11 @@ body {
 }
 
 .brand-logo {
-  width: 46px;
-  height: 46px;
-  padding: 5px;
-  border-radius: 13px;
-  background: var(--sky);
+  width: 58px;
+  height: 58px;
+  flex: 0 0 auto;
   object-fit: contain;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+  filter: drop-shadow(0 5px 12px rgba(0, 0, 0, 0.3));
 }
 
 .brand-text strong { color: #FFFFFF; }

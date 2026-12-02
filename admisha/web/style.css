@@ -60,13 +60,10 @@ body {
 }
 
 .brand-logo {
-  width: 68px;
-  height: 68px;
-  padding: 8px;
-  border-radius: 18px;
-  background: #FFE4F6;
+  width: 84px;
+  height: 84px;
   object-fit: contain;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.32));
 }
 
 .eyebrow {

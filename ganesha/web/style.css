@@ -57,13 +57,11 @@ header {
 }
 
 .brand-logo {
-  width: 46px;
-  height: 46px;
-  padding: 5px;
-  border-radius: 13px;
-  background: var(--blush);
+  width: 58px;
+  height: 58px;
+  flex: 0 0 auto;
   object-fit: contain;
-  box-shadow: 0 8px 20px rgba(11, 20, 45, 0.2);
+  filter: drop-shadow(0 5px 12px rgba(11, 20, 45, 0.35));
 }
 
 h1 {
