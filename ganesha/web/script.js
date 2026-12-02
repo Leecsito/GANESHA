@@ -419,6 +419,7 @@ const CAMPOS_PROGRESO = [
   (d) => d.latitud != null && d.longitud != null,
   (d) => Boolean(d.nombre),
   (d) => Boolean(d.cedula),
+  (d) => Boolean(d.telefono || d.correo || (d.campos_preguntados || []).includes("contacto")),
   (d) => Boolean(d.afectados),
   (d) => Boolean(d.desde_cuando),
   (d) => Boolean(d.grupos_vulnerables),
