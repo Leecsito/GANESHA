@@ -2418,6 +2418,16 @@ def siguiente_pregunta(datos: dict, catalogo: dict) -> tuple[str, str] | None:
     if not nombre_completo(datos.get("nombre")):
         return "nombre", "¿Cuál es tu nombre completo?"
 
+    if (
+        not datos.get("telefono")
+        and not datos.get("correo")
+        and "contacto" not in (datos.get("campos_preguntados") or [])
+    ):
+        return (
+            "contacto",
+            "¿Me dejas un teléfono o correo de contacto? Si prefieres, dime 'no'.",
+        )
+
     if datos.get("subcategoria") == "Otros" and not datos.get("otros_confirmado"):
         return "otros", "No encuentro una opción exacta para esto. ¿Quieres que lo registre igual para que el municipio lo revise?"
 
@@ -2449,6 +2459,12 @@ def datos_obligatorios_faltantes(datos: dict) -> list[str]:
         faltantes.append("cedula")
     if not nombre_completo(datos.get("nombre")):
         faltantes.append("nombre")
+    if (
+        not datos.get("telefono")
+        and not datos.get("correo")
+        and "contacto" not in (datos.get("campos_preguntados") or [])
+    ):
+        faltantes.append("contacto")
     if not datos.get("ubicacion"):
         faltantes.append("ubicacion")
     if not en_riobamba(datos.get("latitud"), datos.get("longitud")):

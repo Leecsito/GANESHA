@@ -45,6 +45,7 @@ def plantilla(extra):
         {
             "cedula": "0100000017",
             "nombre": "Ana Prueba",
+            "telefono": "0990000000",
             "ubicacion": "Calle Ficticia",
             "latitud": -1.663,
             "longitud": -78.654,

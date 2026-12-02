@@ -689,7 +689,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 7. **Barra de progreso:** solo una barra fina encima del input; calcula 11 campos ciudadanos y avanza al completarse. Al guardar pasa a 100 % y muestra “Tu reporte ha sido registrado.”.
 8. **Vista previa:** panel derecho con el reporte en borrador o generado: categoría, subcategoría, urgencia, descripción, ubicación, coordenadas, código y datos del ciudadano. En el historial resumido no se muestran datos personales.
 9. **Historial:** columna izquierda con los reportes del ciudadano. Sin sesión usa `localStorage` (`ganesha_reportes_v1`) solo con código, categoría, subcategoría, urgencia y fecha. Con sesión consulta `GET /api/cuenta/reportes` y muestra los reportes de la cuenta.
-10. **Crear cuenta:** después de guardar un reporte, si no hay sesión, aparece una invitación para crear una cuenta con la cédula ya registrada y una contraseña de al menos 8 caracteres.
+10. **Crear cuenta:** después de guardar un reporte, si no hay sesión, aparece una invitación para crear una cuenta con la cédula ya registrada y una contraseña de al menos 8 caracteres. El modal de `Ingresar` también permite cambiar a **Crear cuenta**.
 11. **Iniciar sesión:** el área de usuario del header permite entrar con cédula y contraseña; el token se guarda en `localStorage` y se valida contra `X-Cuenta-Token`. Al iniciar sesión se cargan los reportes de la cuenta.
 12. **Tarjeta de ubicación:** se inserta debajo del mensaje cuando `requiere_ubicacion = true`; incluye buscador, mapa, GPS y confirmación.
 13. **Buscador:** consulta Nominatim con `q=<texto>, Riobamba, Ecuador`, `viewbox` de Riobamba y hasta 5 resultados.
@@ -729,7 +729,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 
 1. **La IA extrae; el backend decide:** Ollama devuelve hechos, contexto y una propuesta de categoría/subcategoría. El backend valida, clasifica con respaldo local, calcula urgencia, redacta la descripción y decide si guarda.
 2. **Nunca se piden campos técnicos:** el chat no pregunta categoría, subcategoría, urgencia ni nivel de riesgo. Si no puede clasificar, pregunta por el hecho concreto o pide confirmación de “Otros”.
-3. **Cédula y nombre obligatorios:** la cédula se valida módulo 10 (provincia 01-24, tercer dígito &lt; 6, verificador) y el nombre debe tener al menos nombre y apellido. Teléfono y correo son opcionales. Si el ciudadano se niega, se explica y no se guarda.
+3. **Cédula y nombre obligatorios:** la cédula se valida módulo 10 (provincia 01-24, tercer dígito &lt; 6, verificador) y el nombre debe tener al menos nombre y apellido. Teléfono y correo son opcionales, pero el chat pide uno de ellos una vez y acepta “no”. Si el ciudadano se niega a dar cédula o nombre, se explica y no se guarda.
 4. **Reutilización por cédula:** `guardar_reporte()` busca primero `ciudadanos.cedula`; si existe, reutiliza el registro y completa contactos faltantes. Si no, crea el ciudadano.
 5. **Catálogo cerrado:** la subcategoría debe existir y pertenecer a la categoría. `resolver_subcategoria()` acepta sinónimos, rechaza inventos y bloquea “Otros” sin `otros_confirmado`.
 6. **“Otros” como último recurso:** solo si no es emergencia ni fuera de alcance, el problema es municipal, hubo al menos una aclaración, ninguna subcategoría encaja y el ciudadano confirma.
@@ -1038,7 +1038,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 15. **Login demo con MD5:** el panel administrativo compara `md5(password)` y guarda la sesión en `localStorage`. Es aceptable para el prototipo, pero no para producción. Migrar a bcrypt/Argon2 y sesión HttpOnly.
 16. **WebSocket por consulta periódica:** el backend del geoportal consulta la base cada 3 segundos y envía un snapshot cuando cambia la huella de `id/estado/funcionario/historial`. Detecta inserts y cambios de estado, pero no escala como LISTEN/NOTIFY ni como eventos push.
 17. **WebSocket sin autenticación:** `/ws/reportes` no valida sesión; cualquier cliente que conozca la URL puede escuchar los reportes. Es aceptable en local, no en exposición pública.
-18. **Gestión administrativa acotada:** el geoportal ya permite asignar funcionario y cambiar de estado con transiciones válidas e historial, pero no crear, editar ni borrar reportes. El login MD5 + `localStorage` sigue siendo de demostración.
+18. **Gestión administrativa acotada:** el geoportal permite que el funcionario autenticado tome reportes sin responsable y cambie el estado solo si es el responsable, con transiciones válidas e historial; no crear, editar ni borrar reportes. El login MD5 + `localStorage` sigue siendo de demostración.
 19. **Dependencia de CDN:** chat, geoportal, dashboard y portal público cargan Leaflet/OpenStreetMap; `viewesha` usa Leaflet.markercluster y Chart.js; `admisha` usa Leaflet.heat y Chart.js. Sin internet no se ven mapas ni gráficos. El buscador consulta Nominatim desde el navegador (CORS abierto y máximo 1 petición/segundo); si falla, se puede tocar el mapa o usar GPS.
 20. **Geocodificación inversa opcional:** si el usuario marca el mapa pero no escribe una dirección, el backend intenta obtener una etiqueta textual con Nominatim. Si falla, usa `Ubicación GPS (lat, lon)`. El punto del mapa sigue siendo el que eligió el usuario.
 21. **`urgencia_base` es una decisión de negocio:** los 15/24/16 valores asignados son una propuesta inicial. Deben revisarse con el municipio y ajustarse en `subcategorias.urgencia_base` sin tocar el código.
@@ -1088,12 +1088,13 @@ El chat ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `ganesha/main.py
 - Los chips son `<button>` con `aria-pressed`, foco visible y navegación por teclado. El contador junto a “Filtros” muestra los grupos activos y “Limpiar filtros” se deshabilita cuando no hay ninguno.
 - La subcategoría solo muestra las subcategorías de la categoría elegida, cargadas desde `GET /api/admin/catalogo`; con la categoría en “Todas” el grupo se oculta. No se listan las 55 subcategorías a la vez.
 - Cada chip de urgencia incluye un punto con los colores ya definidos en el proyecto: alta rojo (`--danger`), media ámbar (`--warning`) y baja verde (`--success`).
-- Rango de fechas con Desde/Hasta y chips rápidos “Hoy”, “7 días” y “30 días”. Los `input[type="date"]` usan columnas `minmax(0, 1fr)` y `min-width: 0` para no desbordar el panel.
+- Rango de fechas con Desde/Hasta y chips rápidos “Siempre”, “Hoy”, “7 días” y “30 días”. “Siempre” está activo por defecto y limpia ambas fechas para no aplicar límite temporal. Los `input[type="date"]` usan columnas `minmax(0, 1fr)` y `min-width: 0` para no desbordar el panel.
 - La multiselección de urgencia y estado se resuelve en el cliente sobre el snapshot completo que llega por WebSocket. `GET /api/admin/reportes` conserva sus parámetros de un solo valor; el backend no cambia.
 - Panel “Reportes en vivo” con ciudadano, categoría/subcategoría, urgencia, estado, código público y fecha.
 - Contadores de reportes visibles y nuevos en la sesión.
 - Al abrir un reporte se muestra un panel de detalle con ciudadano, cédula, contactos, ubicación, coordenadas, urgencia, descripción, código público e historial.
-- Permite asignar un funcionario existente y cambiar el estado solo con el flujo `pendiente → en atencion → cerrada`; cada cambio inserta una fila en `historial_estados`.
+- El detalle muestra el responsable del reporte. Si está sin asignar, el funcionario autenticado puede pulsar “Tomar reporte” para autoasignárselo; no existe un selector para asignarlo a terceros. Si ya pertenece a otro funcionario, el detalle es de solo lectura.
+- El estado se cambia solo con el flujo `pendiente → en atencion → cerrada` y solo si el reporte pertenece al funcionario autenticado; cada cambio inserta una fila en `historial_estados`.
 - Navegación compartida entre login, geoportal y dashboard.
 - El mapa y los tiles requieren conexión a Internet para Leaflet/OpenStreetMap.
 
@@ -1112,15 +1113,17 @@ Todos los endpoints `/api/admin/*` requieren `X-Funcionario-Id` de un funcionari
 | Método | Ruta | Descripción |
 |--------|------|-------------|
 | POST | `/api/login` | Valida funcionario y devuelve sus datos |
-| GET | `/api/admin/catalogo` | Categorías, subcategorías y funcionarios para filtros y asignación |
+| GET | `/api/admin/catalogo` | Categorías y subcategorías para filtros; funcionarios disponibles |
 | GET | `/api/admin/reportes` | Lista paginada con filtros de categoría, subcategoría, urgencia, estado y fechas |
 | GET | `/api/admin/reportes/{id}` | Detalle completo con ciudadano e historial |
-| POST | `/api/admin/reportes/{id}/asignar` | Asigna un funcionario existente |
-| POST | `/api/admin/reportes/{id}/estado` | Cambia estado con transiciones válidas e inserta historial |
+| POST | `/api/admin/reportes/{id}/asignar` | Autoasigna el reporte al funcionario autenticado; rechaza terceros y reportes ya tomados |
+| POST | `/api/admin/reportes/{id}/estado` | Cambia el estado con transiciones válidas e inserta historial; exige que el reporte pertenezca al funcionario autenticado |
 | GET | `/api/admin/dashboard` | KPIs, gráficos, carga por funcionario y puntos del mapa |
 | GET | `/ganesha.svg` | Isotipo oficial para las páginas administrativas |
 | WebSocket | `/ws/reportes` | Snapshot inicial y actualizaciones de reportes/estados |
 | GET | `/`, `/geoportal/`, `/dashboard/` | Archivos estáticos de `admisha/web/` |
+
+La toma de reportes es una autoasignación: `/asignar` solo acepta el `funcionario_id` del usuario autenticado y rechaza reportes cerrados o ya asignados a otra persona. `/estado` exige que el reporte pertenezca a ese mismo funcionario antes de aplicar la transición.
 
 El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `categorias` y `funcionarios`, y comparte la misma base `ganesha` del chat y del portal público.
 

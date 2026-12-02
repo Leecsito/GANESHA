@@ -89,6 +89,7 @@ def estado_completo() -> dict:
         {
             "cedula": CEDULA,
             "nombre": "Ana Prueba",
+            "telefono": "0990000000",
             "hechos": ["Hay un bache grande en la Calle Ficticia frente al parque"],
             "ubicacion": "Calle Ficticia frente al parque",
             "latitud": -1.663,
@@ -315,6 +316,18 @@ class FlujoChatTest(unittest.IsolatedAsyncioTestCase):
         datos["otros_confirmado"] = True
         listo, _ = main.puede_guardar(datos)
         self.assertTrue(listo)
+
+    async def test_contacto_se_pregunta_una_vez(self):
+        datos = estado_completo()
+        datos["telefono"] = None
+        datos["correo"] = None
+        datos["campos_preguntados"] = []
+        datos["pregunta_pendiente"] = None
+        pregunta = main.siguiente_pregunta(datos, CATALOGO)
+        self.assertIsNotNone(pregunta)
+        self.assertEqual(pregunta[0], "contacto")
+        datos["campos_preguntados"].append("contacto")
+        self.assertIsNone(main.siguiente_pregunta(datos, CATALOGO))
 
     async def test_chat_guarda_y_redacta(self):
         ColaFalsa.contenido = [{}]

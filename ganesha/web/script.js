@@ -43,6 +43,7 @@ const cuentaCedula = document.getElementById("cuenta-cedula");
 const cuentaPassword = document.getElementById("cuenta-password");
 const cuentaError = document.getElementById("cuenta-error");
 const cuentaSubmit = document.getElementById("cuenta-submit");
+const cuentaSwitch = document.getElementById("cuenta-switch");
 
 const RIOBAMBA = [-1.663, -78.654];
 let mapa = null;
@@ -318,7 +319,7 @@ function renderCuentaArea() {
   ajustarAlturaHeader();
 }
 
-function abrirCuenta(modo, cedula = "") {
+function abrirCuenta(modo, cedula = "", fijarCedula = false) {
   modoCuenta = modo;
   const esCrear = modo === "crear";
   cuentaTitulo.textContent = esCrear ? "Crear cuenta" : "Iniciar sesión";
@@ -327,12 +328,15 @@ function abrirCuenta(modo, cedula = "") {
     ? "Usa tu cédula y una contraseña para guardar y consultar tus reportes."
     : "Ingresa con tu cédula y contraseña.";
   cuentaSubmit.textContent = esCrear ? "Crear cuenta" : "Ingresar";
+  cuentaSwitch.textContent = esCrear
+    ? "Ya tengo cuenta. Iniciar sesión"
+    : "¿No tienes cuenta? Crear cuenta";
   cuentaCedula.value = cedula || "";
-  cuentaCedula.readOnly = esCrear && Boolean(cedula);
+  cuentaCedula.readOnly = Boolean(fijarCedula);
   cuentaPassword.value = "";
   cuentaPassword.autocomplete = esCrear ? "new-password" : "current-password";
   cuentaError.textContent = "";
-  cuentaDialog.showModal();
+  if (!cuentaDialog.open) cuentaDialog.showModal();
   (esCrear && cedula ? cuentaPassword : cuentaCedula).focus();
 }
 
@@ -391,7 +395,7 @@ function mostrarInvitacionCuenta(reporte) {
   crear.textContent = "Crear cuenta";
   crear.addEventListener("click", () => {
     card.remove();
-    abrirCuenta("crear", reporte.cedula);
+    abrirCuenta("crear", reporte.cedula, true);
   });
 
   const despues = document.createElement("button");
@@ -1088,6 +1092,13 @@ cuentaCedula.addEventListener("input", () => {
 
 document.getElementById("cuenta-cerrar").addEventListener("click", cerrarCuenta);
 document.getElementById("cuenta-cancelar").addEventListener("click", cerrarCuenta);
+cuentaSwitch.addEventListener("click", () => {
+  abrirCuenta(
+    modoCuenta === "crear" ? "login" : "crear",
+    cuentaCedula.value.trim(),
+    false
+  );
+});
 cuentaDialog.addEventListener("click", (event) => {
   if (event.target === cuentaDialog) cerrarCuenta();
 });
