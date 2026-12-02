@@ -498,14 +498,19 @@ function renderPreview(reporte, opciones = {}) {
     .filter(Boolean)
     .join(" · ");
 
-  const contacto = reporte.telefono || reporte.correo || "—";
+  const titular = (sesionCuenta && sesionCuenta.ciudadano) || {};
+  const nombre = reporte.nombre || titular.nombre || "—";
+  const cedula = reporte.cedula || titular.cedula || "—";
+  const telefono = reporte.telefono || titular.telefono || "";
+  const correo = reporte.correo || titular.correo || "";
+  const contacto = [telefono, correo].filter(Boolean).join(" · ") || "—";
   const ciudadano = !resumen
     ? `
       <section class="preview-section">
         <h4>Ciudadano</h4>
         <div class="preview-grid">
-          <div class="preview-field"><span>Nombre</span><strong>${esc(reporte.nombre || "—")}</strong></div>
-          <div class="preview-field"><span>Cédula</span><strong>${esc(reporte.cedula || "—")}</strong></div>
+          <div class="preview-field"><span>Nombre</span><strong>${esc(nombre)}</strong></div>
+          <div class="preview-field"><span>Cédula</span><strong>${esc(cedula)}</strong></div>
           <div class="preview-field"><span>Contacto</span><strong>${esc(contacto)}</strong></div>
           <div class="preview-field"><span>Fecha</span><strong>${esc(formatearFecha(fecha))}</strong></div>
         </div>

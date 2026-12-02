@@ -3162,7 +3162,7 @@ def crear_cuenta(body: CuentaRequest):
             with conn.transaction():
                 with conn.cursor() as cur:
                     cur.execute(
-                        "SELECT id, nombre, cedula, password_hash "
+                        "SELECT id, nombre, cedula, telefono, correo, password_hash "
                         "FROM ciudadanos WHERE cedula = %s LIMIT 1",
                         (cedula,),
                     )
@@ -3175,7 +3175,7 @@ def crear_cuenta(body: CuentaRequest):
                                 "Primero registra un reporte."
                             ),
                         )
-                    if fila[3]:
+                    if fila[5]:
                         raise HTTPException(
                             status_code=409,
                             detail="Ya existe una cuenta con esa cédula. Inicia sesión.",
@@ -3193,7 +3193,13 @@ def crear_cuenta(body: CuentaRequest):
             status_code=500, detail="No se pudo crear la cuenta ciudadana"
         )
 
-    ciudadano = {"id": fila[0], "nombre": fila[1], "cedula": fila[2]}
+    ciudadano = {
+        "id": fila[0],
+        "nombre": fila[1],
+        "cedula": fila[2],
+        "telefono": fila[3],
+        "correo": fila[4],
+    }
     return {
         "ok": True,
         "token": crear_token_cuenta(ciudadano),
@@ -3211,7 +3217,7 @@ def login_cuenta(body: CuentaRequest):
         with conectar() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT id, nombre, cedula, password_hash "
+                    "SELECT id, nombre, cedula, telefono, correo, password_hash "
                     "FROM ciudadanos WHERE cedula = %s LIMIT 1",
                     (cedula,),
                 )
@@ -3221,10 +3227,16 @@ def login_cuenta(body: CuentaRequest):
             status_code=503, detail="No se pudo conectar con PostgreSQL"
         )
 
-    if not fila or not verify_password(body.password, fila[3]):
+    if not fila or not verify_password(body.password, fila[5]):
         raise HTTPException(status_code=401, detail="Cédula o contraseña incorrectos")
 
-    ciudadano = {"id": fila[0], "nombre": fila[1], "cedula": fila[2]}
+    ciudadano = {
+        "id": fila[0],
+        "nombre": fila[1],
+        "cedula": fila[2],
+        "telefono": fila[3],
+        "correo": fila[4],
+    }
     return {
         "ok": True,
         "token": crear_token_cuenta(ciudadano),
@@ -3291,6 +3303,8 @@ def reportes_cuenta(
             "id": cuenta["id"],
             "nombre": cuenta["nombre"],
             "cedula": cuenta["cedula"],
+            "telefono": cuenta.get("telefono"),
+            "correo": cuenta.get("correo"),
         },
         "reportes": reportes,
     }
