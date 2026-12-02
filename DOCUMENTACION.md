@@ -761,9 +761,43 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 |-----------|----------------|
 | Python | 3.10 o superior (el código usa `str \| None` y `list[...]`) |
 | PostgreSQL | 13 o superior, con una base de datos llamada `ganesha` |
-| Ollama | 0.5 o superior, instalado y en ejecución en `http://127.0.0.1:11434` |
+| Ollama | 0.40.18 o superior (versión validada en el análisis); instalado y en ejecución en `http://127.0.0.1:11434` |
 | Modelo | `qwen2.5:3b` descargado (**obligatorio**); el frontend no ofrece otros modelos |
 | Internet | Necesario para cargar los mapas y gráficos (Leaflet/OpenStreetMap, markercluster, heat, Chart.js y, en el dashboard, html2canvas/jsPDF para exportar) del chat, geoportal, dashboard y portal público; la geocodificación inversa es opcional |
+
+#### Características mínimas y recomendadas del servidor
+
+> [!IMPORTANT]
+> Las cifras marcadas como **estimado** provienen del análisis de factibilidad; las marcadas como **medido Fase 0** se obtuvieron en un equipo de pruebas con RTX 2050 de 4 GB, Ryzen 5 7535HS y 7,21 GB de RAM. No sustituyen una prueba de carga en el servidor definitivo. La GPU es **opcional para texto y audio**, pero **muy recomendada para imágenes interactivas**: en CPU-only el análisis de una foto tarda decenas de segundos.
+
+| Recurso | Mínimo | Recomendado | Observaciones |
+|---------|--------|-------------|---------------|
+| **RAM** | **8 GB (estimado)** | **16 GB** | 8 GB alcanza para texto + audio y para imágenes cargando los modelos por turnos; 16 GB evita swap y deja margen para PostgreSQL, el sistema operativo y varios funcionarios. Para uso concurrente intensivo, 32 GB. |
+| **CPU** | **4 vCPU x86-64 con AVX2 (estimado)** | **6–8 vCPU** | `faster-whisper`/CTranslate2 y Ollama se benefician de AVX2. En CPU-only la latencia de imágenes es alta: **81–145 s por foto (medido Fase 0)**, no apta para uso interactivo. |
+| **GPU** | **No obligatoria para texto/audio; recomendada para imágenes** | **NVIDIA 8 GB VRAM** | Con 4 GB se carga un modelo a la vez (`qwen2.5:3b` o `qwen3-vl:2b-instruct`) y hay que intercambiarlos; con 8 GB se pueden mantener ambos cargados y evitar la recarga. Sin GPU, texto y audio funcionan; las imágenes quedan para proceso por lotes o uso no interactivo. |
+| **Disco** | **20 GB libres (estimado)** | **50 GB SSD** | Modelos: `qwen2.5:3b` 1,9 GB + `qwen3-vl:2b-instruct` 1,9 GB + `faster-whisper small` ~0,5 GB. Sumar PostgreSQL, adjuntos (máximo 3 imágenes por reporte, retención de 90 días tras el cierre) y respaldos. |
+| **Sistema operativo** | **Linux 64-bit o Windows Server 64-bit** | **Ubuntu 22.04/24.04 LTS** | Ollama, Python 3.10+, PostgreSQL 13+ y CTranslate2 tienen soporte para ambos. Linux simplifica el despliegue como servicio y el uso de un proxy TLS. |
+| **HTTPS** | **Obligatorio en producción** | **Dominio con certificado TLS válido** | `getUserMedia` (micrófono) exige contexto seguro. En desarrollo se usa `http://127.0.0.1:8000`; nunca se debe publicar el chat con HTTP. |
+| **Python** | 3.10+ | **3.12** | `faster-whisper` 1.2.1 y CTranslate2 4.9.1 tienen wheels para Windows/Linux. **Fijar `av==16.1.0`**: `av` 19.0.2 rompe `faster-whisper` 1.2.1 con `metadata_errors`. |
+| **PostgreSQL** | 13+ | **16+** | Base `ganesha`; respaldos periódicos y políticas de retención. |
+| **Ollama** | 0.40.18+ | Última estable | Se usa para `qwen2.5:3b` y `qwen3-vl:2b-instruct`. La transcripción de audio usa `faster-whisper`, no Ollama. |
+| **Internet** | Solo para provisión y mapas | — | Descargar los modelos una vez; después la inferencia es local. El frontend sigue necesitando internet para Leaflet/OpenStreetMap y Chart.js por CDN. |
+
+**Latencia por turno (medido Fase 0 en el equipo de pruebas; servidor por verificar):**
+
+| Escenario | Texto | Imagen | Audio de 19–26 s |
+|-----------|------:|-------:|-----------------:|
+| CPU-only, 8 GB | 10–25 s (estimado) | **81–145 s (medido)** | **6,1–6,3 s (medido)** |
+| GPU 4 GB, 8 GB RAM | 5–20 s (estimado) | **18–24 s en caliente; 146 s en frío (medido)** | **2,1–3,5 s + 5 s de carga (medido)** |
+| GPU 8 GB, 16 GB RAM | 3–10 s (estimado) | 3–8 s (estimado) | 2–4 s (estimado) |
+
+> [!NOTE]
+> Medición de visión del 2 de diciembre de 2026 con `qwen3-vl:2b-instruct`: **GPU 4 GB: 7/7 aciertos**, primer turno **146 s** (53 s de carga + 73 s de evaluación del prompt), turnos siguientes **18–24 s**; **CPU-only: 6/7 aciertos**, **81–145 s** por foto. El primer turno incluye carga y compilación de kernels; con 8 GB de VRAM y los modelos precargados se evita el intercambio.
+>
+> Medición de audio con `faster-whisper small` sobre dos Opus de WhatsApp convertidos a WAV 16 kHz mono: **CPU 6,06 s y 6,32 s** (RTF 0,32 y 0,25); **GPU 3,46 s y 2,12 s** (RTF 0,18 y 0,08), más **4,97 s** de carga del modelo. La GPU de audio requiere **CUDA 12 + cuBLAS + cuDNN 9**; sin `cublas64_12.dll` la inferencia falla y debe usarse CPU. Las cifras de texto siguen siendo estimadas. No deben usarse como SLA.
+
+> [!IMPORTANT]
+> Para habilitar imágenes en el chat con una experiencia aceptable, el servidor debe tener **GPU** o aceptar latencias de más de un minuto por foto. La configuración recomendada es **8 GB de VRAM** para mantener `qwen2.5:3b` y `qwen3-vl:2b-instruct` cargados; con 4 GB hay que intercambiarlos y el primer análisis tras el cambio es mucho más lento.
 
 ### B. Preparación del entorno
 
@@ -1050,6 +1084,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 22. **Consulta pública por código + 4 dígitos:** el código es aleatorio y único, pero los últimos 4 dígitos de la cédula son un segundo factor débil. El límite por IP es en memoria y se reinicia al reiniciar el proceso o al usar varios workers.
 23. **Historial del chat sin sesión:** guarda en `localStorage` solo un resumen no sensible de los reportes (código, categoría, subcategoría, urgencia y fecha). Con cuenta, el historial se consulta desde PostgreSQL y el detalle completo vive en la respuesta autenticada.
 24. **Cuenta ciudadana de prototipo:** las contraseñas usan PBKDF2-SHA256 y el token es aleatorio, pero se guarda en memoria y el frontend lo conserva en `localStorage`. Al reiniciar el backend se pierden las sesiones; no hay recuperación de contraseña, verificación de correo ni cookies HttpOnly. No usar tal cual en producción.
+25. **Confianza de visión no calibrada:** en la Fase 0, `qwen3-vl:2b-instruct` devolvió 0,95 para imágenes relacionadas, 0,85 para una mascota no relacionada y 0,50 para un paisaje no relacionado. Al implementar, `confianza` debe definirse como la **probabilidad estimada de que la imagen se relacione con el reporte**, calibrarse con un conjunto etiquetado y combinarse con reglas deterministas; no debe usarse sola para aceptar o rechazar.
 
 ---
 
@@ -1113,16 +1148,16 @@ El chat ciudadano (`ganesha/`) se ejecuta en el puerto 8000 con `ganesha/main.py
 ### E. Dashboard
 
 - Ruta `/dashboard/`; archivos `admisha/web/dashboard/index.html`, `style.css` y `script.js`. Usa Chart.js, Leaflet, Leaflet.heat, html2canvas y jsPDF por CDN.
-- Diseño de analítica: cabecera de página con el botón “Exportar reporte”; seis KPIs a ancho completo; debajo, filtros en columna izquierda y mapa de calor a la derecha; al final, tres columnas con gráficos, resumen ejecutivo, zonas/ciudadanos y urgencia.
+- Diseño de analítica: cabecera de página con el botón “Exportar reporte”; seis KPIs a ancho completo; debajo, filtros en columna izquierda y mapa de calor a la derecha; al final, tres columnas con tendencia, resumen ejecutivo, horas, zonas/problemas, categoría, estado, urgencia y carga por funcionario.
 - KPIs calculados sobre el filtro activo: Total analizado, Pendientes, Alta urgencia (urgencia `alta` y estado distinto de `cerrada`), En atención, Cerradas y Ciudadanos activos (ciudadanos distintos con reportes en el filtro).
-- Filtros: búsqueda por código, ciudadano, ubicación o subcategoría; fechas Desde/Hasta; rango de hora 00:00–24:00 con slider doble sobre `creado_en`; categoría por chips desde `GET /api/admin/catalogo`; urgencia (Todas, Alta, Media, Baja); estado (Todos, Pendiente, En atención, Cerrada); select de ciudadano emisor; contador “N reportes” y botón “Limpiar todo”. El filtrado se resuelve en el cliente sobre el array `reportes` de `GET /api/admin/dashboard`, de modo que KPIs, mapa, gráficos, rankings y tabla responden a la vez.
+- Resumen ejecutivo: **Tiempo promedio de resolución** (promedio de días entre `creado_en` y `cerrado_en` de los cerrados filtrados; “Sin datos” si no hay cerrados), **Atrasados** (no cerrados con más de `DIAS_ATRASO = 7` días desde `creado_en`) y **Tasa de cierre**. Debajo, la tabla “Casos críticos sin atender” con urgencia `alta` y estado distinto de `cerrada`, ordenada por días de espera descendente, máximo 8, y columnas Código, Subcategoría, Ubicación, Días de espera y Estado; no muestra el nombre del ciudadano.
+- Filtros: atajos de fecha por chips (Últimos 7 días, Últimos 30 días, Este mes, Este trimestre y Todo por defecto) más Desde/Hasta para un rango personalizado; categoría por chips desde `GET /api/admin/catalogo`; subcategoría por chips visibles solo al elegir una categoría; urgencia (Todas, Alta, Media, Baja); estado (Todos, Pendiente, En atención, Cerrada); funcionario asignado (Todos, Sin asignar y funcionarios del catálogo); antigüedad (Todos, Abiertos más de 7 días y Abiertos más de 30 días); rango de hora 00:00–24:00 dentro de “Filtros avanzados”; contador “N reportes” y botón “Limpiar todo”. El filtrado se resuelve en el cliente sobre el array `reportes` de `GET /api/admin/dashboard`, de modo que KPIs, mapa, gráficos, rankings y tabla responden a la vez.
 - Mapa: solo `L.heatLayer`, sin marcadores ni círculos. Intensidad ponderada por urgencia (alta 1, media 0.6, baja 0.3). Título “Mapa de calor de incidencias”, subtítulo “N reportes georreferenciados” y botón “Centrar mapa” que encuadra Riobamba. Los tiles usan `crossOrigin: true` para que la captura de exportación no quede vacía. La capa de calor crea su contexto 2D con `willReadFrequently` para evitar el aviso de Canvas2D al usar `getImageData`.
-- Gráficos: tendencia diaria (línea con días sin reportes en cero), distribución por hora 0–23 con etiqueta “Pico: HH:00 (N reportes)”, composición por categoría (dona con leyenda), embudo acumulado pendiente → en atención → cerrada y distribución por urgencia (barras).
-- Resumen ejecutivo: porcentaje de georreferenciados, tasa de cierre, promedio diario y tabla con los últimos 8 casos (fecha, categoría, ciudadano, estado).
-- Zonas con mayor concentración: top 5 agrupando `latitud`/`longitud` redondeadas a 3 decimales y mostrando la ubicación más frecuente del grupo. Ciudadanos con más reportes: top 5.
-- La hora se deriva de `creado_en` en el backend y se mantiene entre 00 y 23; no se usa `new Date()` para la hora del reporte, evitando el desfase de zona horaria. Las fechas de generación y el nombre del archivo usan `America/Guayaquil`.
-- Estados vacíos “Sin datos para este filtro” en gráficos, mapa, tabla y rankings.
-- Exportación: botón “Exportar reporte” con opciones PDF e Imagen. Genera dos páginas A4 horizontales con html2canvas y jsPDF: página 1 con encabezado Ganesha, fecha de generación, filtros aplicados, KPIs y mapa de calor; página 2 con todos los gráficos, resumen ejecutivo, zonas y ciudadanos. El PDF se llama `dashboard_ganesha_AAAA-MM-DD.pdf`; la opción Imagen descarga `dashboard_p1.png` y `dashboard_p2.png`. Durante la captura se ocultan filtros y botones, se espera la carga de tiles y se usan gráficos temporales sin animación.
+- Gráficos: tendencia con dos series, **Recibidos** (por `creado_en`) y **Cerrados** (por `cerrado_en`), agrupada por día cuando el rango filtrado es de 14 días o menos y por semana de lunes a domingo cuando es mayor; distribución por hora 0–23 con etiqueta “Pico: HH:00 (N reportes)”; composición por categoría (dona con leyenda); embudo acumulado **Recibidos → Atendidos → Cerrados** con cantidades y porcentajes; distribución por urgencia (barras); y carga por funcionario en barras apiladas de abiertos/cerrados más una barra “Sin asignar”.
+- Rankings: “Zonas con mayor concentración” agrupa `latitud`/`longitud` en una cuadrícula de `0.0045°` (aproximadamente 500 m), muestra la ubicación más frecuente del grupo, la cantidad de reportes y cuántos siguen abiertos; Top 5. “Problemas más frecuentes” muestra el Top 5 de subcategorías con cantidad, porcentaje del total filtrado y cuántos casos siguen abiertos.
+- La hora se deriva de `creado_en` en el backend y se mantiene entre 00 y 23; no se usa `new Date()` para la hora del reporte, evitando el desfase de zona horaria. Las fechas de generación, los atajos de fecha y el nombre del archivo usan `America/Guayaquil`.
+- Estados vacíos “Sin datos para este filtro”, “Sin casos críticos pendientes” y, en el público de zonas, “Sin zonas con concentración suficiente”.
+- Exportación: menú con dos modos, **Interno** y **Público**, cada uno en PDF o dos imágenes PNG. Genera dos páginas A4 horizontales con html2canvas y jsPDF: página 1 con encabezado Ganesha, fecha de generación, filtros aplicados en texto legible y KPIs + mapa de calor; página 2 con tendencia, resumen, tabla de casos críticos, horas, rankings, categoría, estado, urgencia y carga por funcionario. El modo interno incluye todos los datos de pantalla. El modo público elimina códigos, tabla de casos críticos, carga por funcionario y cualquier dato personal; solo conserva KPIs agregados, mapa de calor, tendencia, categorías, problemas frecuentes, zonas (solo grupos con 3 reportes o más y sin coordenadas numéricas), estado y urgencia, y agrega el pie “Información agregada. No contiene datos personales.”. Los archivos se llaman `dashboard_ganesha_interno_AAAA-MM-DD.pdf` / `dashboard_ganesha_publico_AAAA-MM-DD.pdf`; las imágenes usan la misma base con `_p1.png` y `_p2.png`. Durante la captura se ocultan filtros y botones, se espera la carga de tiles y se usan gráficos temporales sin animación.
 - Responsive: por debajo de 980 px las columnas de filtros/mapa y los gráficos se apilan; los KPIs usan `auto-fit` con mínimo de 160 px: tres columnas en escritorio, dos en móvil y una solo en pantallas muy estrechas. Todos los datos del usuario se pintan con `textContent`.
 
 ### F. Endpoints del admin
@@ -1138,7 +1173,7 @@ Todos los endpoints `/api/admin/*` requieren `X-Funcionario-Id` de un funcionari
 | GET | `/api/admin/reportes/{id}` | Detalle completo con ciudadano e historial |
 | POST | `/api/admin/reportes/{id}/asignar` | Autoasigna el reporte al funcionario autenticado; rechaza terceros y reportes ya tomados |
 | POST | `/api/admin/reportes/{id}/estado` | Cambia el estado con transiciones válidas e inserta historial; exige que el reporte pertenezca al funcionario autenticado |
-| GET | `/api/admin/dashboard` | KPIs, agregados, carga por funcionario, puntos del mapa y array `reportes` con detalle mínimo (código, ciudadano, categoría, subcategoría, ubicación, lat/lon, urgencia, estado, fecha y hora) para los filtros del cliente |
+| GET | `/api/admin/dashboard` | KPIs, agregados, carga por funcionario, puntos del mapa y array `reportes` con detalle mínimo (código, ciudadano, categoría, subcategoría, ubicación, lat/lon, urgencia, estado, `creado_en`, `cerrado_en`, `funcionario_id`, `funcionario`, fecha y hora) para los filtros del cliente |
 | GET | `/ganesha.svg` | Isotipo oficial para las páginas administrativas |
 | WebSocket | `/ws/reportes` | Snapshot inicial y actualizaciones de reportes/estados |
 | GET | `/`, `/geoportal/`, `/dashboard/`, `/gestion/`, `/ciudadanos/` | Archivos estáticos de `admisha/web/` |
