@@ -1341,3 +1341,35 @@ iniciarMapa();
 aplicarRango("todo");
 cargarCatalogo();
 cargar();
+
+/* Análisis con IA local (solo agregados públicos) */
+async function analizarConIA() {
+  const boton = $("insight-btn");
+  const caja = $("insight-result");
+  if (!boton || !caja) return;
+  boton.disabled = true;
+  caja.hidden = false;
+  caja.replaceChildren(crearElemento("p", "insight-loading", "Analizando datos agregados…"));
+  try {
+    const respuesta = await fetch("/api/publico/insight", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(state.filtros),
+    });
+    const data = await respuesta.json().catch(() => ({}));
+    if (!respuesta.ok) {
+      throw new Error(typeof data.detail === "string" ? data.detail : "No se pudo generar el análisis.");
+    }
+    caja.replaceChildren();
+    caja.append(crearElemento("h3", "", "Análisis IA"));
+    const lista = crearElemento("ul");
+    (data.hallazgos || []).forEach((texto) => lista.append(crearElemento("li", "", texto)));
+    caja.append(lista, crearElemento("p", "insight-disclaimer", "Generado por IA local a partir de datos agregados; verifica antes de decidir."));
+  } catch (error) {
+    caja.replaceChildren(crearElemento("p", "insight-loading", error.message || "No se pudo generar el análisis."));
+  } finally {
+    boton.disabled = false;
+  }
+}
+
+$("insight-btn")?.addEventListener("click", analizarConIA);

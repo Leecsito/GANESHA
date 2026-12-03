@@ -1378,3 +1378,23 @@ a { color: inherit; }
 .export-card canvas {
   min-height: 0;
 }
+
+/* Análisis IA del panel público */
+.insight-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--public-line);
+  border-radius: 14px;
+  background: #FFFFFF;
+  box-shadow: 0 10px 26px rgba(29, 53, 109, 0.05);
+}
+.insight-bar .export-btn { align-self: flex-start; }
+.insight-result { color: #3A2A44; font-size: 12px; line-height: 1.55; }
+.insight-result h3 { margin: 0 0 6px; color: var(--public-navy); font-size: 13px; }
+.insight-result ul { margin: 0; padding-left: 18px; }
+.insight-result li { margin-bottom: 5px; }
+.insight-loading { margin: 0; color: var(--public-muted); }
+.insight-disclaimer { margin: 8px 0 0; color: var(--public-muted); font-size: 10.5px; }

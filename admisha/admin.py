@@ -20,6 +20,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from comun import conectar
+from comun.insight_dashboard import generar_insight
 
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
@@ -81,6 +82,16 @@ class AsignarRequest(BaseModel):
 
 class EstadoRequest(BaseModel):
     estado: str
+
+
+class InsightRequest(BaseModel):
+    categoria: str | None = None
+    subcategoria: str | None = None
+    urgencia: str | None = None
+    estado: str | None = None
+    desde: str | None = None
+    hasta: str | None = None
+    funcionario: str | None = None
 
 
 def _buscar_funcionario(funcionario_id: int) -> dict | None:
@@ -665,6 +676,45 @@ def dashboard_admin(
         ],
         "mapa": mapa,
     }
+
+
+@app.post("/api/admin/dashboard/insight")
+async def dashboard_insight(
+    body: InsightRequest,
+    _funcionario: dict = Depends(funcionario_requerido),
+):
+    """Análisis local con hechos agregados del dashboard interno."""
+    try:
+        reportes = listar_reportes(
+            body.categoria,
+            body.subcategoria,
+            body.urgencia,
+            body.estado,
+            body.desde,
+            body.hasta,
+        )
+    except psycopg.OperationalError:
+        raise HTTPException(
+            status_code=503, detail="No se pudo conectar con PostgreSQL"
+        )
+
+    if body.funcionario:
+        if body.funcionario == "sin":
+            reportes = [
+                r for r in reportes if r.get("funcionario_id") is None
+            ]
+        else:
+            reportes = [
+                r
+                for r in reportes
+                if str(r.get("funcionario_id")) == str(body.funcionario)
+            ]
+
+    return await generar_insight(
+        reportes,
+        body.model_dump(exclude_none=True),
+        modo="admin",
+    )
 
 
 def _hora_creado(creado_en: str | None) -> int:

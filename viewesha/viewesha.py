@@ -20,6 +20,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from comun import conectar
+from comun.insight_dashboard import generar_insight
 
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
@@ -36,7 +37,32 @@ LIMITE_INTENTOS = 8
 VENTANA_SEGUNDOS = 600
 GRID_ZONA = 0.0045
 _intentos: dict[str, list[float]] = {}
+_insight_intentos: dict[str, list[float]] = {}
 _lock = threading.Lock()
+
+
+class InsightRequest(BaseModel):
+    categoria: str | None = None
+    urgencia: str | None = None
+    estado: str | None = None
+    desde: str | None = None
+    hasta: str | None = None
+
+
+def _permitir_insight(ip: str) -> bool:
+    ahora = time.time()
+    with _lock:
+        marcas = [
+            marca
+            for marca in _insight_intentos.get(ip, [])
+            if ahora - marca < VENTANA_SEGUNDOS
+        ]
+        if len(marcas) >= LIMITE_INTENTOS:
+            _insight_intentos[ip] = marcas
+            return False
+        marcas.append(ahora)
+        _insight_intentos[ip] = marcas
+        return True
 
 # Solo se seleccionan columnas públicas. No se incluye r.id en el resultado,
 # cédula, nombre, contactos, funcionario, descripción ni la hora.
@@ -382,6 +408,33 @@ def panel_publico(
             status_code=503, detail="No se pudo conectar con PostgreSQL"
         )
     return construir_panel(filas)
+
+
+@app.post("/api/publico/insight")
+async def insight_publico(body: InsightRequest, request: Request):
+    """Análisis local con agregados públicos; nunca datos personales."""
+    ip = request.client.host if request.client else "desconocida"
+    if not _permitir_insight(ip):
+        raise HTTPException(
+            status_code=429,
+            detail="Límite de análisis alcanzado. Intenta de nuevo más tarde.",
+        )
+    try:
+        filas = consultar_panel(
+            body.categoria, body.urgencia, body.estado, body.desde, body.hasta
+        )
+    except psycopg.OperationalError:
+        raise HTTPException(
+            status_code=503, detail="No se pudo conectar con PostgreSQL"
+        )
+    panel = construir_panel(filas)
+    return await generar_insight(
+        panel["reportes"],
+        body.model_dump(exclude_none=True),
+        horas=panel["horas"],
+        zonas=panel["zonas"],
+        modo="publico",
+    )
 
 
 @app.post("/api/publico/consulta")

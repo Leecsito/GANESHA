@@ -1857,3 +1857,22 @@ body.exporting .map-center {
   .spinner { animation: none; }
   .export-btn { transition: none; }
 }
+
+/* Análisis IA del dashboard */
+.insight-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--dash-line);
+  border-radius: 14px;
+  background: #FFFFFF;
+  box-shadow: var(--dash-shadow);
+}
+.insight-bar .export-btn { align-self: flex-start; }
+.insight-result { color: #3A2A44; font-size: 12px; line-height: 1.55; }
+.insight-result h3 { margin: 0 0 6px; color: var(--dash-ink); font-size: 13px; }
+.insight-result ul { margin: 0; padding-left: 18px; }
+.insight-result li { margin-bottom: 5px; }
+.insight-loading { margin: 0; color: var(--dash-muted); }
+.insight-disclaimer { margin: 8px 0 0; color: var(--dash-muted); font-size: 10.5px; }

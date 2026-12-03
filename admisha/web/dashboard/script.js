@@ -2391,3 +2391,35 @@ function descargarCanvas(canvas, nombre) {
     }, "image/png");
   });
 }
+
+/* Análisis con IA local */
+async function analizarConIA() {
+  const boton = el("insight-btn");
+  const caja = el("insight-result");
+  if (!boton || !caja || !sesion) return;
+  boton.disabled = true;
+  caja.hidden = false;
+  caja.replaceChildren(crear("p", "insight-loading", "Analizando datos agregados…"));
+  try {
+    const respuesta = await fetch("/api/admin/dashboard/insight", {
+      method: "POST",
+      headers: sesion.headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify(state.filtros),
+    });
+    const data = await respuesta.json().catch(() => ({}));
+    if (!respuesta.ok) {
+      throw new Error(typeof data.detail === "string" ? data.detail : "No se pudo generar el análisis.");
+    }
+    caja.replaceChildren();
+    caja.append(crear("h3", "", "Análisis IA"));
+    const lista = crear("ul");
+    (data.hallazgos || []).forEach((texto) => lista.append(crear("li", "", texto)));
+    caja.append(lista, crear("p", "insight-disclaimer", "Generado por IA local a partir de datos agregados; verifica antes de decidir."));
+  } catch (error) {
+    caja.replaceChildren(crear("p", "insight-loading", error.message || "No se pudo generar el análisis."));
+  } finally {
+    boton.disabled = false;
+  }
+}
+
+el("insight-btn")?.addEventListener("click", analizarConIA);
