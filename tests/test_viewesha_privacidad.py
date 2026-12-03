@@ -2,6 +2,7 @@
 """Pruebas de privacidad del portal público viewesha (solo lectura)."""
 
 import json
+import re
 import unittest
 from unittest.mock import patch
 
@@ -24,6 +25,28 @@ def claves(valor, acumulado=None):
     return acumulado
 
 
+def reporte(
+    categoria="Vías y tránsito",
+    subcategoria="Bache",
+    estado="pendiente",
+    urgencia="media",
+    fecha="2026-11-10",
+    cerrado_en=None,
+    lat=-1.6631,
+    lon=-78.6541,
+):
+    return {
+        "categoria": categoria,
+        "subcategoria": subcategoria,
+        "estado": estado,
+        "urgencia": urgencia,
+        "fecha": fecha,
+        "cerrado_en": cerrado_en,
+        "lat": lat,
+        "lon": lon,
+    }
+
+
 class PrivacidadVieweshaTest(unittest.TestCase):
     def setUp(self):
         viewesha._intentos.clear()
@@ -40,48 +63,76 @@ class PrivacidadVieweshaTest(unittest.TestCase):
             "funcionarios",
             "ciudadano_id",
             "funcionario_id",
+            "ubicacion",
+            "hh24",
+            "descripcion_ia",
+            "reportes_adjuntos",
         ):
             self.assertNotIn(prohibido, sql)
+        self.assertIn("round(r.latitud::numeric, 3)", sql)
+        self.assertIn("round(r.longitud::numeric, 3)", sql)
+        self.assertIn("to_char(r.creado_en, 'yyyy-mm-dd') as fecha", sql)
+        self.assertIn("as cerrado_en", sql)
 
-    def test_punto_publico_redondea_y_oculta(self):
+    def test_reporte_publico_tiene_solo_ocho_claves(self):
         fila = {
-            "categoria": "Vías y tránsito",
-            "subcategoria": "Bache",
-            "estado": "pendiente",
+            "categoria": "Residuos",
+            "subcategoria": "Basura no recolectada",
+            "estado": "cerrada",
             "urgencia": "media",
-            "fecha": "2026-11-10",
-            "latitud": -1.663123456,
-            "longitud": -78.654987654,
+            "fecha": "2026-11-01",
+            "cerrado_en": "2026-11-02",
+            "lat": -1.66349,
+            "lon": -78.65451,
+            "creado_en": "2026-11-01 10:42",
+            "id": 3,
+            "codigo_seguimiento": "K7M2P-Q9XR4",
+            "ciudadano_id": 7,
+            "funcionario_id": 2,
             "cedula": "0100000017",
             "nombre": "Ana Prueba",
             "telefono": "0990000000",
             "correo": "ana@prueba.test",
             "descripcion": "Texto completo con datos personales",
             "funcionario": "María Guamán",
+            "ubicacion": "Calle Secreta",
         }
-        punto = viewesha.serializar_punto(fila)
-        self.assertEqual(punto["lat"], -1.663)
-        self.assertEqual(punto["lon"], -78.655)
-        self.assertNotIn("cedula", punto)
-        self.assertNotIn("nombre", punto)
-        self.assertNotIn("telefono", punto)
-        self.assertNotIn("correo", punto)
-        self.assertNotIn("descripcion", punto)
-        self.assertNotIn("funcionario", punto)
+        publico = viewesha.serializar_reporte(fila)
+        self.assertEqual(
+            set(publico),
+            {
+                "categoria",
+                "subcategoria",
+                "estado",
+                "urgencia",
+                "fecha",
+                "cerrado_en",
+                "lat",
+                "lon",
+            },
+        )
+        self.assertEqual(publico["lat"], -1.663)
+        self.assertEqual(publico["lon"], -78.655)
+        self.assertRegex(publico["fecha"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertRegex(publico["cerrado_en"], r"^\d{4}-\d{2}-\d{2}$")
+        texto = json.dumps(publico, ensure_ascii=False)
+        for sensible in (
+            "0100000017",
+            "Ana Prueba",
+            "0990000000",
+            "ana@prueba.test",
+            "Descripción completa",
+            "María Guamán",
+            "Calle Secreta",
+            "K7M2P",
+        ):
+            self.assertNotIn(sensible, texto)
 
     def test_panel_endpoint_no_expone_campos_sensibles(self):
         filas = [
             {
-                "categoria": "Residuos",
-                "subcategoria": "Basura no recolectada",
-                "estado": "cerrada",
-                "urgencia": "media",
-                "fecha": "2026-11-01",
+                **reporte(estado="cerrada", cerrado_en="2026-11-02"),
                 "creado_en": "2026-11-01 10:00",
-                "latitud": -1.66349,
-                "longitud": -78.65451,
-                "cerrado_dia": "2026-11-02",
-                "cerrado_en": "2026-11-02 12:00",
                 "id": 3,
                 "ciudadano_id": 7,
                 "funcionario_id": 2,
@@ -91,12 +142,50 @@ class PrivacidadVieweshaTest(unittest.TestCase):
                 "correo": "ana@prueba.test",
                 "descripcion": "Descripción completa del reporte",
                 "funcionario": "María Guamán",
+                "ubicacion": "Calle Secreta",
+                "latitud": -1.66349,
+                "longitud": -78.65451,
             }
         ]
-        with patch.object(viewesha, "consultar_panel", lambda *args: filas):
+        with patch.object(
+            viewesha, "consultar_panel", lambda *args, **kwargs: filas
+        ):
             respuesta = self.cliente.get("/api/publico/panel")
         self.assertEqual(respuesta.status_code, 200)
-        texto = json.dumps(respuesta.json(), ensure_ascii=False)
+        data = respuesta.json()
+        self.assertEqual(set(data), {"kpis", "reportes", "zonas"})
+        self.assertEqual(len(data["reportes"]), 1)
+        self.assertEqual(
+            set(data["reportes"][0]),
+            {
+                "categoria",
+                "subcategoria",
+                "estado",
+                "urgencia",
+                "fecha",
+                "cerrado_en",
+                "lat",
+                "lon",
+            },
+        )
+        self.assertEqual(
+            set(data["kpis"]),
+            {
+                "total",
+                "pendientes",
+                "en_atencion",
+                "cerradas",
+                "tasa_cierre",
+                "tiempo_promedio_resolucion",
+            },
+        )
+        for lat, lon in (
+            (data["reportes"][0]["lat"], data["reportes"][0]["lon"]),
+        ):
+            self.assertEqual(len(str(lat).split(".")[-1]), 3)
+            self.assertEqual(len(str(lon).split(".")[-1]), 3)
+
+        texto = json.dumps(data, ensure_ascii=False)
         for sensible in (
             "0100000017",
             "Ana Prueba",
@@ -104,18 +193,89 @@ class PrivacidadVieweshaTest(unittest.TestCase):
             "ana@prueba.test",
             "Descripción completa",
             "María Guamán",
+            "Calle Secreta",
             "ciudadano_id",
             "funcionario_id",
             "descripcion",
+            "creado_en",
+            "codigo_seguimiento",
         ):
             self.assertNotIn(sensible, texto)
 
-        nombres_claves = claves(respuesta.json())
-        for prohibida in ("id", "cedula", "nombre", "telefono", "correo", "descripcion"):
+        nombres_claves = claves(data)
+        for prohibida in (
+            "id",
+            "cedula",
+            "nombre",
+            "telefono",
+            "correo",
+            "descripcion",
+            "ubicacion",
+            "funcionario",
+            "codigo_seguimiento",
+        ):
             self.assertNotIn(prohibida, nombres_claves)
 
+    def test_zonas_solo_agrupan_tres_o_mas_reportes(self):
+        filas = [
+            reporte(lat=-1.6631, lon=-78.6541),
+            reporte(lat=-1.6632, lon=-78.6542),
+            reporte(lat=-1.6633, lon=-78.6543),
+            reporte(lat=-1.6700, lon=-78.6600),
+            reporte(lat=-1.6701, lon=-78.6601),
+        ]
+        data = viewesha.construir_panel(filas)
+        self.assertEqual(len(data["zonas"]), 1)
+        self.assertEqual(data["zonas"][0]["zona"], "Zona 1")
+        self.assertEqual(data["zonas"][0]["total"], 3)
+        self.assertNotIn("lat", data["zonas"][0])
+        self.assertNotIn("lon", data["zonas"][0])
+        self.assertNotIn("-1.663", json.dumps(data["zonas"]))
+
+    def test_kpis_y_tiempo_promedio_en_dias(self):
+        filas = [
+            reporte(estado="cerrada", fecha="2026-11-01", cerrado_en="2026-11-03"),
+            reporte(estado="cerrada", fecha="2026-11-01", cerrado_en="2026-11-05"),
+            reporte(estado="en atencion"),
+            reporte(estado="pendiente"),
+        ]
+        data = viewesha.construir_panel(filas)
+        self.assertEqual(data["kpis"]["total"], 4)
+        self.assertEqual(data["kpis"]["cerradas"], 2)
+        self.assertEqual(data["kpis"]["en_atencion"], 1)
+        self.assertEqual(data["kpis"]["pendientes"], 1)
+        self.assertEqual(data["kpis"]["tasa_cierre"], 50.0)
+        self.assertEqual(data["kpis"]["tiempo_promedio_resolucion"], 3.0)
+
+    def test_tiempo_promedio_sin_cerradas_es_nulo(self):
+        data = viewesha.construir_panel([reporte()])
+        self.assertIsNone(data["kpis"]["tiempo_promedio_resolucion"])
+
+    def test_panel_pasa_urgencia_al_backend(self):
+        capturado = {}
+
+        def falso(categoria=None, urgencia=None, estado=None, desde=None, hasta=None):
+            capturado.update(
+                {
+                    "categoria": categoria,
+                    "urgencia": urgencia,
+                    "estado": estado,
+                    "desde": desde,
+                    "hasta": hasta,
+                }
+            )
+            return []
+
+        with patch.object(viewesha, "consultar_panel", falso):
+            respuesta = self.cliente.get(
+                "/api/publico/panel?urgencia=alta&categoria=Residuos"
+            )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(capturado["urgencia"], "alta")
+        self.assertEqual(capturado["categoria"], "Residuos")
+
     def test_consulta_construida_sin_datos_sensibles(self):
-        reporte = {
+        reporte_data = {
             "codigo_seguimiento": "K7M2P-Q9XR4",
             "categoria": "Vías y tránsito",
             "subcategoria": "Bache",
@@ -141,7 +301,7 @@ class PrivacidadVieweshaTest(unittest.TestCase):
                 "funcionario_id": 2,
             }
         ]
-        data = viewesha.construir_consulta(reporte, historial)
+        data = viewesha.construir_consulta(reporte_data, historial)
         texto = json.dumps(data, ensure_ascii=False)
         for sensible in (
             "0100000017",

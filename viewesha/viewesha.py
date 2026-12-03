@@ -5,9 +5,10 @@ respuesta pública incluye cédula, nombre, contactos, ids numéricos ni el
 nombre del funcionario.
 """
 
+import math
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import psycopg
@@ -32,28 +33,26 @@ def logo_ganesha():
 
 LIMITE_INTENTOS = 8
 VENTANA_SEGUNDOS = 600
+GRID_ZONA = 0.0045
 _intentos: dict[str, list[float]] = {}
 _lock = threading.Lock()
 
-# Solo se seleccionan columnas públicas. No se incluye r.id, cédula,
-# nombre, contactos, funcionario ni la descripción completa.
+# Solo se seleccionan columnas públicas. No se incluye r.id en el resultado,
+# cédula, nombre, contactos, funcionario, descripción ni la hora.
 PANEL_SQL = """
     SELECT cat.nombre AS categoria,
            sub.nombre AS subcategoria,
            r.estado,
            r.urgencia,
            to_char(r.creado_en, 'YYYY-MM-DD') AS fecha,
-           to_char(r.creado_en, 'YYYY-MM-DD HH24:MI') AS creado_en,
-           r.latitud,
-           r.longitud,
            (SELECT to_char(min(h.cambiado_en), 'YYYY-MM-DD')
               FROM historial_estados h
              WHERE h.reporte_id = r.id AND h.estado_nuevo = 'cerrada')
-               AS cerrado_dia,
-           (SELECT to_char(min(h.cambiado_en), 'YYYY-MM-DD HH24:MI')
-              FROM historial_estados h
-             WHERE h.reporte_id = r.id AND h.estado_nuevo = 'cerrada')
-               AS cerrado_en
+               AS cerrado_en,
+           CASE WHEN r.latitud IS NULL THEN NULL
+                ELSE round(r.latitud::numeric, 3)::double precision END AS lat,
+           CASE WHEN r.longitud IS NULL THEN NULL
+                ELSE round(r.longitud::numeric, 3)::double precision END AS lon
       FROM reportes r
       JOIN subcategorias sub ON sub.id = r.subcategoria_id
       JOIN categorias cat ON cat.id = sub.categoria_id
@@ -94,6 +93,7 @@ class ConsultaRequest(BaseModel):
 
 def _filtros(
     categoria: str | None,
+    urgencia: str | None,
     estado: str | None,
     desde: str | None,
     hasta: str | None,
@@ -103,6 +103,9 @@ def _filtros(
     if categoria:
         condiciones.append("cat.nombre = %s")
         parametros.append(categoria)
+    if urgencia:
+        condiciones.append("r.urgencia = %s")
+        parametros.append(urgencia)
     if estado:
         condiciones.append("r.estado = %s")
         parametros.append(estado)
@@ -118,41 +121,98 @@ def _filtros(
 
 def consultar_panel(
     categoria: str | None = None,
+    urgencia: str | None = None,
     estado: str | None = None,
     desde: str | None = None,
     hasta: str | None = None,
 ) -> list[dict]:
-    where, parametros = _filtros(categoria, estado, desde, hasta)
+    where, parametros = _filtros(categoria, urgencia, estado, desde, hasta)
     with conectar() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(PANEL_SQL + where + " ORDER BY r.creado_en", parametros)
             return cur.fetchall()
 
 
-def _horas(inicio: str | None, fin: str | None) -> float | None:
-    if not inicio or not fin:
+def _fecha_dia(valor) -> str | None:
+    if valor is None:
+        return None
+    if isinstance(valor, datetime):
+        return valor.strftime("%Y-%m-%d")
+    if isinstance(valor, date):
+        return valor.strftime("%Y-%m-%d")
+    texto = str(valor).strip()
+    return texto[:10] if len(texto) >= 10 else None
+
+
+def _redondear_coordenada(valor) -> float | None:
+    if valor is None:
         return None
     try:
-        fecha_inicio = datetime.strptime(inicio, "%Y-%m-%d %H:%M")
-        fecha_fin = datetime.strptime(fin, "%Y-%m-%d %H:%M")
-    except ValueError:
+        return round(float(valor), 3)
+    except (TypeError, ValueError):
         return None
-    return max(0.0, (fecha_fin - fecha_inicio).total_seconds() / 3600)
 
 
-def serializar_punto(fila: dict) -> dict:
-    """Punto de mapa público: coordenadas a 3 decimales y sin datos personales."""
-    latitud = fila.get("latitud")
-    longitud = fila.get("longitud")
+def serializar_reporte(fila: dict) -> dict:
+    """Reporte público con exactamente las ocho claves permitidas."""
+    lat = fila.get("lat", fila.get("latitud"))
+    lon = fila.get("lon", fila.get("longitud"))
     return {
         "categoria": fila.get("categoria"),
         "subcategoria": fila.get("subcategoria"),
         "estado": fila.get("estado"),
         "urgencia": fila.get("urgencia"),
-        "fecha": fila.get("fecha"),
-        "lat": round(float(latitud), 3) if latitud is not None else None,
-        "lon": round(float(longitud), 3) if longitud is not None else None,
+        "fecha": _fecha_dia(fila.get("fecha")),
+        "cerrado_en": _fecha_dia(fila.get("cerrado_en")),
+        "lat": _redondear_coordenada(lat),
+        "lon": _redondear_coordenada(lon),
     }
+
+
+def _dias_resolucion(inicio: str | None, fin: str | None) -> int | None:
+    if not inicio or not fin:
+        return None
+    try:
+        fecha_inicio = date.fromisoformat(inicio)
+        fecha_fin = date.fromisoformat(fin)
+    except ValueError:
+        return None
+    return max(0, (fecha_fin - fecha_inicio).days)
+
+
+def _zonas_concentracion(reportes: list[dict]) -> list[dict]:
+    """Agrupa en celdas de ~500 m; solo devuelve zonas con 3 o más reportes."""
+    grupos: dict[tuple[int, int], dict] = {}
+    for reporte in reportes:
+        lat = reporte.get("lat")
+        lon = reporte.get("lon")
+        if lat is None or lon is None:
+            continue
+        clave = (
+            math.floor(float(lat) / GRID_ZONA),
+            math.floor(float(lon) / GRID_ZONA),
+        )
+        grupo = grupos.setdefault(clave, {"total": 0, "abiertos": 0})
+        grupo["total"] += 1
+        if reporte.get("estado") != "cerrada":
+            grupo["abiertos"] += 1
+
+    ordenados = sorted(
+        grupos.items(),
+        key=lambda item: (-item[1]["total"], item[0]),
+    )
+    zonas = []
+    for indice, (_clave, grupo) in enumerate(ordenados[:5], start=1):
+        if grupo["total"] < 3:
+            continue
+        zonas.append(
+            {
+                "zona": f"Zona {indice}",
+                "total": grupo["total"],
+                "abiertos": grupo["abiertos"],
+            }
+        )
+    return zonas
 
 
 def construir_panel(filas: list[dict]) -> dict:
@@ -160,89 +220,27 @@ def construir_panel(filas: list[dict]) -> dict:
     cerradas = sum(1 for fila in filas if fila.get("estado") == "cerrada")
     en_atencion = sum(1 for fila in filas if fila.get("estado") == "en atencion")
     pendientes = sum(1 for fila in filas if fila.get("estado") == "pendiente")
+    reportes = [serializar_reporte(fila) for fila in filas]
 
-    por_categoria: dict[str, int] = {}
-    por_estado: dict[str, int] = {}
-    recibidos: dict[str, int] = {}
-    solventados: dict[str, int] = {}
-    resolucion: dict[str, list[float]] = {}
-    puntos = []
-    recientes = []
-
-    for fila in filas:
-        categoria = fila.get("categoria") or "Sin categoría"
-        estado = fila.get("estado") or "pendiente"
-        por_categoria[categoria] = por_categoria.get(categoria, 0) + 1
-        por_estado[estado] = por_estado.get(estado, 0) + 1
-
-        fecha = fila.get("fecha")
-        if fecha:
-            recibidos[fecha] = recibidos.get(fecha, 0) + 1
-        if estado == "cerrada" and fila.get("cerrado_dia"):
-            solventados[fila["cerrado_dia"]] = (
-                solventados.get(fila["cerrado_dia"], 0) + 1
-            )
-
-        horas = _horas(fila.get("creado_en"), fila.get("cerrado_en"))
-        if horas is not None:
-            resolucion.setdefault(categoria, []).append(horas)
-
-        if fila.get("latitud") is not None and fila.get("longitud") is not None:
-            puntos.append(serializar_punto(fila))
-
-        if estado == "cerrada":
-            recientes.append(
-                {
-                    "categoria": categoria,
-                    "subcategoria": fila.get("subcategoria"),
-                    "urgencia": fila.get("urgencia"),
-                    "fecha": fila.get("cerrado_en") or fecha,
-                }
-            )
-
-    fechas = sorted(set(recibidos) | set(solventados))
-    recientes.sort(key=lambda item: item["fecha"] or "", reverse=True)
+    dias = [
+        dias
+        for reporte in reportes
+        if (dias := _dias_resolucion(reporte["fecha"], reporte["cerrado_en"]))
+        is not None
+    ]
+    tiempo_promedio = round(sum(dias) / len(dias), 1) if dias else None
 
     return {
         "kpis": {
             "total": total,
-            "cerradas": cerradas,
-            "en_atencion": en_atencion,
             "pendientes": pendientes,
-            "porcentaje_resolucion": round((cerradas / total) * 100, 1)
-            if total
-            else 0,
+            "en_atencion": en_atencion,
+            "cerradas": cerradas,
+            "tasa_cierre": round((cerradas / total) * 100, 1) if total else 0,
+            "tiempo_promedio_resolucion": tiempo_promedio,
         },
-        "mapa": puntos,
-        "por_categoria": [
-            {"categoria": nombre, "total": cantidad}
-            for nombre, cantidad in sorted(
-                por_categoria.items(), key=lambda item: item[1], reverse=True
-            )
-        ],
-        "por_estado": [
-            {"estado": nombre, "total": cantidad}
-            for nombre, cantidad in sorted(por_estado.items())
-        ],
-        "evolucion": [
-            {
-                "fecha": fecha,
-                "recibidos": recibidos.get(fecha, 0),
-                "solventados": solventados.get(fecha, 0),
-            }
-            for fecha in fechas
-        ],
-        "resolucion_categoria": [
-            {
-                "categoria": nombre,
-                "horas": round(sum(valores) / len(valores), 1),
-                "total": len(valores),
-            }
-            for nombre, valores in sorted(
-                resolucion.items(), key=lambda item: len(item[1]), reverse=True
-            )
-        ],
-        "recientes": recientes[:8],
+        "reportes": reportes,
+        "zonas": _zonas_concentracion(reportes),
     }
 
 
@@ -287,13 +285,14 @@ def permitir_intento(ip: str) -> bool:
 @app.get("/api/publico/panel")
 def panel_publico(
     categoria: str | None = None,
+    urgencia: str | None = None,
     estado: str | None = None,
     desde: str | None = None,
     hasta: str | None = None,
 ):
-    """Indicadores, mapa, gráficos y reportes solventados recientes."""
+    """KPIs, reportes públicos mínimos y zonas de concentración."""
     try:
-        filas = consultar_panel(categoria, estado, desde, hasta)
+        filas = consultar_panel(categoria, urgencia, estado, desde, hasta)
     except psycopg.OperationalError:
         raise HTTPException(
             status_code=503, detail="No se pudo conectar con PostgreSQL"

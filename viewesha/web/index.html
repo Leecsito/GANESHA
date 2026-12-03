@@ -6,8 +6,7 @@
   <title>GANESHA · Transparencia ciudadana</title>
   <link rel="icon" type="image/svg+xml" href="/ganesha.svg">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -33,146 +32,220 @@
         <h1>Así avanzan los reportes de nuestra ciudad</h1>
         <p class="hero-copy">
           Consulta cuántos reportes ciudadanos se han recibido, cuántos están en atención
-          y cuántos ya fueron solventados. Los datos personales no se publican.
+          y cuántos ya fueron cerrados. Los datos personales no se publican.
         </p>
       </div>
-      <a class="hero-cta" href="/consulta/">Consultar mi reporte →</a>
+      <div class="hero-actions">
+        <a class="hero-cta" href="/consulta/">
+          Consultar mi reporte <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+        </a>
+        <div class="export-wrap">
+          <button id="export-btn" class="export-btn" type="button" aria-haspopup="menu" aria-expanded="false">
+            <i class="fa-solid fa-download" aria-hidden="true"></i>
+            Descargar informe
+            <i class="fa-solid fa-chevron-down export-chevron" aria-hidden="true"></i>
+          </button>
+          <div id="export-menu" class="export-menu" role="menu" hidden>
+            <button type="button" class="export-option" role="menuitem" data-formato="pdf">
+              <span class="export-format export-format-pdf" aria-hidden="true">PDF</span>
+              <span>
+                <strong>Informe completo</strong>
+                <small>2 páginas A4 horizontales</small>
+              </span>
+            </button>
+            <button type="button" class="export-option" role="menuitem" data-formato="png">
+              <span class="export-format export-format-png" aria-hidden="true">PNG</span>
+              <span>
+                <strong>Dos imágenes</strong>
+                <small>Página 1 y página 2</small>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section class="kpi-grid" aria-label="Indicadores generales">
-      <article class="kpi-card">
-        <span>Reportes recibidos</span>
+      <article class="kpi-card kpi-total">
+        <span>Total de reportes</span>
         <strong id="kpi-total">—</strong>
-      </article>
-      <article class="kpi-card kpi-closed">
-        <span>Solventados</span>
-        <strong id="kpi-cerradas">—</strong>
-      </article>
-      <article class="kpi-card kpi-attention">
-        <span>En atención</span>
-        <strong id="kpi-atencion">—</strong>
       </article>
       <article class="kpi-card kpi-pending">
         <span>Pendientes</span>
         <strong id="kpi-pendientes">—</strong>
       </article>
+      <article class="kpi-card kpi-attention">
+        <span>En atención</span>
+        <strong id="kpi-atencion">—</strong>
+      </article>
+      <article class="kpi-card kpi-closed">
+        <span>Cerradas</span>
+        <strong id="kpi-cerradas">—</strong>
+      </article>
       <article class="kpi-card kpi-rate">
-        <span>% de resolución</span>
-        <strong id="kpi-resolucion">—</strong>
+        <span>Tasa de cierre</span>
+        <strong id="kpi-tasa">—</strong>
+      </article>
+      <article class="kpi-card kpi-time">
+        <span>Tiempo promedio de resolución</span>
+        <strong id="kpi-tiempo">—</strong>
       </article>
     </section>
 
-    <section class="public-filters" aria-label="Filtros del portal">
-      <div>
-        <label for="filtro-categoria">Categoría</label>
-        <select id="filtro-categoria"><option value="">Todas</option></select>
+    <section class="panel-filters" aria-label="Filtros del portal">
+      <div class="filter-group filter-dates">
+        <span class="filter-label">Fechas</span>
+        <div id="rangos-fecha" class="chip-group" role="group" aria-label="Atajos de fecha">
+          <button class="chip" type="button" data-rango="7" aria-pressed="false">7 días</button>
+          <button class="chip" type="button" data-rango="30" aria-pressed="true">30 días</button>
+          <button class="chip" type="button" data-rango="mes" aria-pressed="false">Este mes</button>
+          <button class="chip" type="button" data-rango="trimestre" aria-pressed="false">Este trimestre</button>
+          <button class="chip" type="button" data-rango="todo" aria-pressed="false">Todo</button>
+        </div>
+        <div class="date-range">
+          <label class="date-field">
+            <span>Desde</span>
+            <input id="fecha-desde" type="date">
+          </label>
+          <label class="date-field">
+            <span>Hasta</span>
+            <input id="fecha-hasta" type="date">
+          </label>
+        </div>
       </div>
-      <div>
-        <label for="filtro-estado">Estado</label>
-        <select id="filtro-estado">
-          <option value="">Todos</option>
-          <option value="pendiente">Pendiente</option>
-          <option value="en atencion">En atención</option>
-          <option value="cerrada">Cerrada</option>
-        </select>
+
+      <div class="filter-group">
+        <span class="filter-label">Categoría</span>
+        <div id="filtro-categoria" class="chip-group" role="group" aria-label="Filtrar por categoría">
+          <button class="chip" type="button" data-valor="" aria-pressed="true">Todas</button>
+        </div>
       </div>
-      <div>
-        <label for="fecha-desde">Desde</label>
-        <input id="fecha-desde" type="date">
+
+      <div class="filter-group">
+        <span class="filter-label">Urgencia</span>
+        <div id="filtro-urgencia" class="chip-group" role="group" aria-label="Filtrar por urgencia">
+          <button class="chip" type="button" data-valor="" aria-pressed="true">Todas</button>
+          <button class="chip chip-urgent" type="button" data-valor="alta" aria-pressed="false">Alta</button>
+          <button class="chip chip-medium" type="button" data-valor="media" aria-pressed="false">Media</button>
+          <button class="chip chip-low" type="button" data-valor="baja" aria-pressed="false">Baja</button>
+        </div>
       </div>
-      <div>
-        <label for="fecha-hasta">Hasta</label>
-        <input id="fecha-hasta" type="date">
+
+      <div class="filter-group">
+        <span class="filter-label">Estado</span>
+        <div id="filtro-estado" class="chip-group" role="group" aria-label="Filtrar por estado">
+          <button class="chip" type="button" data-valor="" aria-pressed="true">Todos</button>
+          <button class="chip" type="button" data-valor="pendiente" aria-pressed="false">Pendiente</button>
+          <button class="chip" type="button" data-valor="en atencion" aria-pressed="false">En atención</button>
+          <button class="chip" type="button" data-valor="cerrada" aria-pressed="false">Cerrada</button>
+        </div>
       </div>
-      <button id="limpiar" type="button">Limpiar filtros</button>
+
+      <div class="filter-actions">
+        <button id="limpiar-filtros" class="clear-btn" type="button">
+          <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
+          Limpiar filtros
+        </button>
+        <span id="panel-status" class="panel-status" role="status" aria-live="polite"></span>
+      </div>
       <p id="public-error" class="public-error" role="alert"></p>
     </section>
 
     <section class="public-grid">
-      <article class="public-card map-card-public">
+      <article class="panel-card map-card-public">
         <header class="card-head">
           <div>
-            <h2>Mapa de reportes</h2>
-            <p>Agrupados por zona; el color indica el estado</p>
+            <h2>Mapa de calor de incidencias</h2>
+            <p id="heat-count">Reportes georreferenciados</p>
           </div>
-          <div class="map-legend">
-            <span><i class="state-pending"></i>Pendiente</span>
-            <span><i class="state-attention"></i>En atención</span>
-            <span><i class="state-closed"></i>Cerrada</span>
-          </div>
+          <button id="centrar-mapa" class="map-center-btn" type="button">
+            <i class="fa-solid fa-crosshairs" aria-hidden="true"></i>
+            Centrar mapa
+          </button>
         </header>
-        <div id="public-map" class="public-map"></div>
-        <p id="map-empty" class="chart-empty" hidden>Sin datos para este filtro</p>
+        <div id="heat-map" class="heat-map" role="region" aria-label="Mapa de calor de reportes"></div>
+        <p id="map-empty" class="chart-empty map-empty" hidden>Sin reportes georreferenciados para este filtro.</p>
       </article>
 
-      <article class="public-card chart-card">
+      <article class="panel-card chart-card chart-wide">
         <header class="card-head">
           <div>
-            <h2>Reportes por categoría</h2>
-            <p>Temas más frecuentes</p>
+            <h2>Tendencia de reportes</h2>
+            <p>Recibidos frente a cerrados en el período</p>
           </div>
         </header>
-        <div class="chart-box">
-          <canvas id="chart-categoria" aria-label="Reportes por categoría"></canvas>
-          <p class="chart-empty" hidden>Sin datos para este filtro</p>
+        <div class="chart-box chart-box-trend">
+          <canvas id="chart-tendencia" aria-label="Tendencia de reportes recibidos y cerrados"></canvas>
+          <p class="chart-empty" hidden>Sin datos para este filtro.</p>
         </div>
       </article>
 
-      <article class="public-card chart-card">
+      <article class="panel-card chart-card">
         <header class="card-head">
           <div>
-            <h2>Estado de los reportes</h2>
-            <p>Avance de la gestión municipal</p>
+            <h2>Composición por categoría</h2>
+            <p>Distribución de los reportes filtrados</p>
           </div>
         </header>
         <div class="chart-box">
-          <canvas id="chart-estado" aria-label="Reportes por estado"></canvas>
-          <p class="chart-empty" hidden>Sin datos para este filtro</p>
+          <canvas id="chart-categoria" aria-label="Composición por categoría"></canvas>
+          <p class="chart-empty" hidden>Sin datos para este filtro.</p>
         </div>
       </article>
 
-      <article class="public-card chart-card chart-wide">
+      <article class="panel-card">
         <header class="card-head">
           <div>
-            <h2>Recibidos y solventados en el tiempo</h2>
-            <p>Comparación por fecha</p>
+            <h2>Problemas más frecuentes</h2>
+            <p>Top 5 de subcategorías</p>
           </div>
         </header>
-        <div class="chart-box">
-          <canvas id="chart-evolucion" aria-label="Recibidos y solventados en el tiempo"></canvas>
-          <p class="chart-empty" hidden>Sin datos para este filtro</p>
-        </div>
-      </article>
-
-      <article class="public-card chart-card chart-wide">
-        <header class="card-head">
-          <div>
-            <h2>Tiempo promedio de resolución</h2>
-            <p>Horas por categoría, solo reportes cerrados</p>
-          </div>
-        </header>
-        <div class="chart-box">
-          <canvas id="chart-resolucion" aria-label="Tiempo promedio de resolución por categoría"></canvas>
-          <p class="chart-empty" hidden>Sin datos para este filtro</p>
-        </div>
-      </article>
-
-      <article class="public-card recent-card">
-        <header class="card-head">
-          <div>
-            <h2>Solventados recientemente</h2>
-            <p>Últimos reportes cerrados</p>
-          </div>
-        </header>
-        <ul id="recientes" class="recent-list">
+        <ol id="top-subcategorias" class="rank-list">
           <li class="empty-state">Cargando reportes...</li>
-        </ul>
+        </ol>
+      </article>
+
+      <article class="panel-card">
+        <header class="card-head">
+          <div>
+            <h2>Zonas con mayor concentración</h2>
+            <p>Agrupación aproximada de 500 m, mínimo 3 reportes</p>
+          </div>
+        </header>
+        <ol id="zonas-lista" class="rank-list">
+          <li class="empty-state">Cargando zonas...</li>
+        </ol>
+      </article>
+
+      <article class="panel-card">
+        <header class="card-head">
+          <div>
+            <h2>Estado de atención</h2>
+            <p>Recibidos, atendidos y cerrados</p>
+          </div>
+        </header>
+        <div id="embudo" class="funnel">
+          <p class="empty-state">Cargando reportes...</p>
+        </div>
+      </article>
+
+      <article class="panel-card chart-card chart-wide">
+        <header class="card-head">
+          <div>
+            <h2>Distribución por urgencia</h2>
+            <p>Prioridad calculada por el sistema</p>
+          </div>
+        </header>
+        <div class="chart-box chart-box-small">
+          <canvas id="chart-urgencia" aria-label="Distribución por urgencia"></canvas>
+          <p class="chart-empty" hidden>Sin datos para este filtro.</p>
+        </div>
       </article>
     </section>
 
     <p class="privacy-note">
-      Este portal muestra información agregada y de ubicación aproximada. No publica
-      cédulas, nombres, teléfonos, correos ni datos del personal municipal.
+      Información agregada. No contiene datos personales. Las ubicaciones se muestran
+      aproximadas y sin direcciones ni coordenadas exactas.
     </p>
   </main>
 
@@ -181,9 +254,92 @@
     <a href="/consulta/">Consultar mi reporte</a>
   </footer>
 
+  <div id="export-root" class="export-root" aria-hidden="true">
+    <section id="export-page-1" class="export-page">
+      <header class="export-head">
+        <div class="export-brand">
+          <img src="/ganesha.svg" alt="" aria-hidden="true">
+          <div>
+            <strong>GANESHA</strong>
+            <span>Informe público de reportes · Riobamba</span>
+          </div>
+        </div>
+        <div class="export-meta">
+          <span id="export-fecha">—</span>
+          <span>Información agregada</span>
+        </div>
+      </header>
+      <div class="export-filters">
+        <strong>Filtros aplicados:</strong>
+        <span id="export-filtros">—</span>
+      </div>
+      <div class="export-kpis">
+        <div class="export-kpi"><span>Total</span><strong id="export-kpi-total">—</strong></div>
+        <div class="export-kpi"><span>Pendientes</span><strong id="export-kpi-pendientes">—</strong></div>
+        <div class="export-kpi"><span>En atención</span><strong id="export-kpi-atencion">—</strong></div>
+        <div class="export-kpi"><span>Cerradas</span><strong id="export-kpi-cerradas">—</strong></div>
+        <div class="export-kpi"><span>Tasa de cierre</span><strong id="export-kpi-tasa">—</strong></div>
+        <div class="export-kpi"><span>Tiempo promedio</span><strong id="export-kpi-tiempo">—</strong></div>
+      </div>
+      <div class="export-map-card">
+        <div class="export-card-head">
+          <h2>Mapa de calor de incidencias</h2>
+          <span id="export-map-copy">—</span>
+        </div>
+        <div id="export-map" class="export-map"></div>
+      </div>
+      <footer class="export-footer">Información agregada. No contiene datos personales.</footer>
+    </section>
+
+    <section id="export-page-2" class="export-page">
+      <header class="export-head">
+        <div class="export-brand">
+          <img src="/ganesha.svg" alt="" aria-hidden="true">
+          <div>
+            <strong>GANESHA</strong>
+            <span>Informe público de reportes · Riobamba</span>
+          </div>
+        </div>
+        <div class="export-meta">
+          <span id="export-fecha-2">—</span>
+          <span>Información agregada</span>
+        </div>
+      </header>
+      <div class="export-grid">
+        <div class="export-card export-trend">
+          <div class="export-card-head"><h2>Tendencia</h2></div>
+          <canvas id="export-chart-tendencia" aria-label="Tendencia de reportes"></canvas>
+        </div>
+        <div class="export-card">
+          <div class="export-card-head"><h2>Zonas con mayor concentración</h2></div>
+          <ol id="export-zonas" class="export-list"></ol>
+        </div>
+        <div class="export-card">
+          <div class="export-card-head"><h2>Problemas más frecuentes</h2></div>
+          <ol id="export-top" class="export-list"></ol>
+        </div>
+        <div class="export-card">
+          <div class="export-card-head"><h2>Composición por categoría</h2></div>
+          <canvas id="export-chart-categoria" aria-label="Composición por categoría"></canvas>
+        </div>
+        <div class="export-card">
+          <div class="export-card-head"><h2>Estado de atención</h2></div>
+          <div id="export-embudo" class="export-funnel"></div>
+        </div>
+        <div class="export-card">
+          <div class="export-card-head"><h2>Distribución por urgencia</h2></div>
+          <canvas id="export-chart-urgencia" aria-label="Distribución por urgencia"></canvas>
+        </div>
+      </div>
+      <footer class="export-footer">Información agregada. No contiene datos personales.</footer>
+    </section>
+  </div>
+
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
   <script src="script.js"></script>
 </body>
 </html>

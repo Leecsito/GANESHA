@@ -2,7 +2,7 @@
 
 **Tipo:** Aplicación web dividida en tres apps sobre PostgreSQL: chat ciudadano (`ganesha`), geogestor administrativo con dashboard (`admisha`) y portal público de transparencia (`viewesha`)  
 **Backend:** FastAPI (Python), código compartido en `comun/`  
-**Frontend:** HTML, CSS y JavaScript estático organizado por componentes (sin frameworks; Leaflet, Leaflet.markercluster, Leaflet.heat, Chart.js, html2canvas y jsPDF por CDN)  
+**Frontend:** HTML, CSS y JavaScript estático organizado por componentes (sin frameworks; Leaflet, Leaflet.heat, Chart.js, html2canvas y jsPDF por CDN)  
 **Motor de IA:** Ollama con modelos locales y salida estructurada JSON (`qwen2.5:3b` para texto y `qwen3-vl:2b-instruct` para visión)  
 **Base de datos:** PostgreSQL (`ganesha`): `categorias`, `subcategorias`, `ciudadanos`, `funcionarios`, `reportes`, `historial_estados` y `reportes_adjuntos`  
 **Entorno de ejecución:** Python 3.10+ (Windows / Linux)  
@@ -40,7 +40,7 @@
 | **Control de versiones** | Git / GitHub | Repositorio `Leecsito/GANESHA` |
 
 > [!NOTE]
-> No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. Cada frontend está separado en componentes con `index.html`, `style.css` y `script.js`; Leaflet, Leaflet.markercluster, Leaflet.heat, Font Awesome 7.3.1, Chart.js, html2canvas y jsPDF se cargan por CDN. El acceso a PostgreSQL se realiza con SQL parametrizado directo y la conexión común se centraliza en `comun/db.py`.
+> No se utilizan frameworks de frontend (React, Vue, etc.) ni ORM. Cada frontend está separado en componentes con `index.html`, `style.css` y `script.js`; Leaflet, Leaflet.heat, Font Awesome 7.3.1, Chart.js, html2canvas y jsPDF se cargan por CDN. El acceso a PostgreSQL se realiza con SQL parametrizado directo y la conexión común se centraliza en `comun/db.py`.
 
 > [!NOTE]
 > **Identidad visual:** las tres apps comparten el isotipo `ganesha.svg` y la paleta `#1D356D`, `#52366F`, `#86396E`, `#C23E73` y `#FFE4F6`. El body usa fondos claros, mientras que los encabezados, botones principales y elementos de énfasis usan los tonos oscuros. Los encabezados tienen una animación de blobs tipo lámpara de lava y el isotipo rota lentamente; el logo se refuerza con una copia difuminada de sí mismo y un scrim lateral para mantener el contraste. Las animaciones se desactivan con `prefers-reduced-motion`. Cada backend sirve el isotipo en `GET /ganesha.svg` para el encabezado y el favicon.
@@ -977,7 +977,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | Modelo de texto | `qwen2.5:3b` descargado (**obligatorio**); el frontend no ofrece otros modelos |
 | Modelo de visión | `qwen3-vl:2b-instruct` descargado para la foto opcional; sin él, el chat sigue funcionando sin foto y avisa |
 | Pillow | `Pillow==12.3.0`; misma versión en GANESHA y en la entrega; compatible con Python 3.10-3.12 |
-| Internet | Necesario para cargar los mapas y gráficos (Leaflet/OpenStreetMap, markercluster, heat, Chart.js y, en el dashboard, html2canvas/jsPDF para exportar) del chat, geoportal, dashboard y portal público; la geocodificación inversa es opcional |
+| Internet | Necesario para cargar los mapas y gráficos (Leaflet/OpenStreetMap, heat, Chart.js y, en dashboard y portal público, html2canvas/jsPDF para exportar) del chat, geoportal, dashboard y portal público; la geocodificación inversa es opcional |
 
 #### Características mínimas y recomendadas del servidor
 
@@ -1371,7 +1371,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 5. **Rate limiting limitado:** `viewesha` limita los intentos de "Mi reporte" (8 por IP cada 10 minutos, en memoria); audio y foto limitan 10 archivos por IP cada hora, también en memoria; el chat y los endpoints administrativos no tienen límite de peticiones.
 6. **Sin logs ni auditoría:** no se registran peticiones ni errores. Las tablas nuevas sí tienen marcas de tiempo (`creado_en`, `cambiado_en`), pero no existe logging de aplicación ni auditoría de accesos.
 7. **Sin migraciones ni ORM:** el esquema se creó manualmente y ahora está versionado en `db/schema.sql`; no hay herramienta de migraciones (Alembic/Flyway) ni ORM.
-8. **Pruebas automatizadas:** `tests/` usa `unittest` y simula Ollama/PostgreSQL para cubrir clasificación, urgencia, preguntas, emergencias, "Otros", guardado, generación del código de seguimiento y privacidad de `viewesha`. `tests/test_audio.py` cubre tamaño, duración, formato, falta de voz, temporal, rate limit y contrato del endpoint. `tests/test_imagenes.py` cubre normalización con Pillow, límites, rate limit, borrado solo temporal, rechazo de documentos, análisis una sola vez y que `descripcion_ia` no salga del detalle administrativo. La suite completa suma **57 pruebas**. La validación manual de los 21 casos está en `INFORME_FINAL.md`; la prueba real con Ollama depende de que el servicio esté corriendo.
+8. **Pruebas automatizadas:** `tests/` usa `unittest` y simula Ollama/PostgreSQL para cubrir clasificación, urgencia, preguntas, emergencias, "Otros", guardado, generación del código de seguimiento y privacidad de `viewesha`. `tests/test_audio.py` cubre tamaño, duración, formato, falta de voz, temporal, rate limit y contrato del endpoint. `tests/test_imagenes.py` cubre normalización con Pillow, límites, rate limit, borrado solo temporal, rechazo de documentos, análisis una sola vez y que `descripcion_ia` no salga del detalle administrativo. `tests/test_viewesha_privacidad.py` verifica las 8 claves de `reportes`, fechas sin hora, coordenadas a 3 decimales, zonas con mínimo 3 reportes y ausencia de campos personales. La suite completa suma **61 pruebas**. La validación manual de los 21 casos está en `INFORME_FINAL.md`; la prueba real con Ollama depende de que el servicio esté corriendo.
 9. **Estado duplicado en el cliente:** `history` y `datos` viven solo en memoria; recargar la página pierde todo. Si se requiere continuidad, habría que persistir el estado o la sesión.
 10. **Marcador de protocolo:** `mensajes_persona_actual()` corta en cualquier mensaje del asistente que contenga `"Reporte registrado"`, no solo al inicio. Si se cambia el cierre, debe conservarse esa subcadena o actualizarse el frontend y el backend a la vez.
 11. **Latencia de dos llamadas:** cada turno puede hacer una extracción y una redacción. Si la redacción no cumple las validaciones, se usa la pregunta determinista y no se duplica la espera con una tercera llamada.
@@ -1382,7 +1382,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 16. **WebSocket por consulta periódica:** el backend del geoportal consulta la base cada 3 segundos y envía un snapshot cuando cambia la huella de `id/estado/funcionario/historial`. Detecta inserts y cambios de estado, pero no escala como LISTEN/NOTIFY ni como eventos push.
 17. **WebSocket sin autenticación:** `/ws/reportes` no valida sesión; cualquier cliente que conozca la URL puede escuchar los reportes. Es aceptable en local, no en exposición pública.
 18. **Gestión administrativa acotada:** el geoportal permite que el funcionario autenticado tome reportes sin responsable y cambie el estado solo si es el responsable, con transiciones válidas e historial; no crear, editar ni borrar reportes. El login MD5 + `localStorage` sigue siendo de demostración.
-19. **Dependencia de CDN:** chat, geoportal, dashboard y portal público cargan Leaflet/OpenStreetMap; `ganesha` y las páginas de `admisha` que usan iconos cargan Font Awesome 7.3.1 desde cdnjs; `viewesha` usa Leaflet.markercluster y Chart.js; `admisha` usa Leaflet.heat y Chart.js, y el dashboard carga además html2canvas y jsPDF para exportar PDF/PNG. Sin internet no se ven mapas ni gráficos y la exportación del dashboard no está disponible. El buscador consulta Nominatim desde el navegador (CORS abierto y máximo 1 petición/segundo); si falla, se puede tocar el mapa o usar GPS.
+19. **Dependencia de CDN:** chat, geoportal, dashboard y portal público cargan Leaflet/OpenStreetMap; `ganesha`, `admisha` y ahora `viewesha` (incluida `/consulta/`) cargan Font Awesome 7.3.1 desde cdnjs; `viewesha` y `admisha` usan Leaflet.heat y Chart.js; dashboard y portal público cargan además html2canvas y jsPDF para exportar PDF/PNG. Sin internet no se ven mapas ni gráficos y la exportación no está disponible. El buscador consulta Nominatim desde el navegador (CORS abierto y máximo 1 petición/segundo); si falla, se puede tocar el mapa o usar GPS.
 20. **Geocodificación inversa opcional:** si el usuario marca el mapa pero no escribe una dirección, el backend intenta obtener una etiqueta textual con Nominatim. Si falla, usa `Ubicación GPS (lat, lon)`. El punto del mapa sigue siendo el que eligió el usuario.
 21. **`urgencia_base` es una decisión de negocio:** los 15/24/16 valores asignados son una propuesta inicial. Deben revisarse con el municipio y ajustarse en `subcategorias.urgencia_base` sin tocar el código.
 22. **Consulta pública por código + 4 dígitos:** el código es aleatorio y único, pero los últimos 4 dígitos de la cédula son un segundo factor débil. El límite por IP es en memoria y se reinicia al reiniciar el proceso o al usar varios workers.
@@ -1544,26 +1544,31 @@ El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `catego
 ### B. Reglas de privacidad
 
 - Ningún endpoint escribe en PostgreSQL: solo ejecuta `SELECT`.
-- El panel público nunca devuelve cédula, nombre, teléfono, correo, `ciudadano_id`, `funcionario_id`, nombre del funcionario, `id` numérico ni la descripción completa.
-- Las consultas SQL seleccionan solo columnas permitidas; no se filtra información sensible después en Python.
-- Las coordenadas del mapa público se redondean a 3 decimales.
+- El panel público nunca devuelve cédula, nombre, teléfono, correo, `ciudadano_id`, `funcionario_id`, nombre del funcionario, `id` numérico, `codigo_seguimiento`, `descripcion`, `ubicacion` ni adjuntos.
+- `GET /api/publico/panel` devuelve exactamente `kpis`, `reportes` y `zonas`. Cada elemento de `reportes` tiene solo ocho claves: `categoria`, `subcategoria`, `estado`, `urgencia`, `fecha`, `cerrado_en`, `lat` y `lon`.
+- Las fechas públicas son solo día (`YYYY-MM-DD`), nunca hora. Las coordenadas se redondean a 3 decimales en SQL y en Python.
+- `zonas` solo contiene grupos de aproximadamente 500 m con **3 o más reportes**, máximo 5, etiquetados `Zona 1`, `Zona 2`, etc. No incluye latitud, longitud, dirección ni ubicación textual.
+- El mapa público es un `Leaflet.heat` sin marcadores ni popups; no permite identificar un reporte individual.
 - La consulta "Mi reporte" exige `codigo_seguimiento` + últimos 4 dígitos de la cédula y usa `POST` (el código no va en la URL).
 - Si los datos no coinciden, responde siempre `404` con `No se encontró un reporte con esos datos`, sin indicar qué campo falló.
 - Límite simple en memoria: 8 intentos por IP cada 10 minutos. Se reinicia al reiniciar el proceso o al usar varios workers.
 
 ### C. Contenido del portal
 
-- Tarjetas: total de reportes, solventados (`cerrada`), en atención, pendientes y porcentaje de resolución.
-- Mapa Leaflet con `Leaflet.markercluster`, coloreado por estado, filtros por categoría, estado y fechas; el popup muestra categoría, subcategoría, estado, urgencia y fecha.
-- Gráficos Chart.js: por categoría, por estado, recibidos vs. solventados en el tiempo y tiempo promedio de resolución por categoría.
-- Lista de reportes solventados recientes, sin datos sensibles.
-- Diseño responsive, textos con `textContent` y estilos accesibles.
+- Seis KPIs: total, pendientes, en atención, cerradas, tasa de cierre y tiempo promedio de resolución en días.
+- Filtros sin búsqueda ni datos personales: atajos de fecha (7 días, 30 días, este mes, este trimestre, todo), rango personalizado, categoría, urgencia y estado. Los chips usan `aria-pressed` y "Limpiar filtros" vuelve a Todo/Todas/Todos.
+- Mapa de calor `Leaflet.heat` ponderado por urgencia (alta 1, media 0.6, baja 0.3), sin marcadores. Subtítulo con el número de reportes georreferenciados y botón "Centrar mapa".
+- Tendencia de recibidos frente a cerrados, diaria si el rango es de 14 días o menos y semanal (lunes a domingo) si es mayor.
+- Composición por categoría en dona; Top 5 de subcategorías con cantidad y porcentaje; zonas con mayor concentración (solo grupos de 3 o más, sin coordenadas ni direcciones); embudo Recibidos → Atendidos → Cerrados, donde Atendidos = en atención + cerradas; distribución por urgencia.
+- Exportación "Descargar informe": PDF de 2 páginas A4 horizontales o 2 PNG. Página 1 con encabezado, filtros aplicados, KPIs y mapa de calor; página 2 con tendencia, zonas, problemas frecuentes, categorías, embudo y urgencia. Pie exacto en ambas: `Información agregada. No contiene datos personales.` Nombres `informe_publico_riobamba_AAAA-MM-DD.pdf`, `_p1.png` y `_p2.png`.
+- CDN: Font Awesome 7.3.1 también en `/consulta/`, Leaflet 1.9.4, Leaflet.heat 0.2.0, Chart.js 4.4.1, html2canvas 1.4.1 y jsPDF 2.5.2. Sin emojis; los botones de solo icono llevan `aria-label`.
+- Diseño responsive, textos con `textContent`, foco visible y estados vacíos accesibles.
 
 ### D. Endpoints de viewesha
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| GET | `/api/publico/panel` | KPIs, mapa, gráficos y solventados recientes; acepta `categoria`, `estado`, `desde`, `hasta` |
+| GET | `/api/publico/panel` | Devuelve `kpis`, `reportes` (8 claves) y `zonas` (mínimo 3 reportes); acepta `categoria`, `urgencia`, `estado`, `desde`, `hasta` |
 | GET | `/api/publico/catalogo` | Nombres de categorías para el filtro |
 | GET | `/ganesha.svg` | Isotipo oficial para el portal público |
 | POST | `/api/publico/consulta` | Consulta por `codigo` + `cedula_ultimos4`; devuelve estado, categoría, subcategoría, urgencia, ubicación, fecha, descripción e historial sin funcionario |
