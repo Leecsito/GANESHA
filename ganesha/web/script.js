@@ -25,6 +25,12 @@ let audioCancelado = false;
 let audioTranscribiendo = false;
 let audioMime = "";
 
+let fotoToken = null;
+let fotoSubiendo = false;
+let fotoVinculada = false;
+let fotoStream = null;
+let fotoObjectUrl = null;
+
 const messagesEl = document.getElementById("messages");
 const avisoEl = document.getElementById("aviso");
 const form = document.getElementById("form");
@@ -68,6 +74,23 @@ const audioAcepto = document.getElementById("audio-acepto");
 const audioAceptarBtn = document.getElementById("audio-aceptar");
 const audioCerrarBtn = document.getElementById("audio-cerrar");
 const audioCancelarDialogBtn = document.getElementById("audio-cancelar-dialog");
+
+const fotoAgregarBtn = document.getElementById("foto-agregar");
+const fotoEstado = document.getElementById("foto-estado");
+const fotoMiniatura = document.getElementById("foto-miniatura");
+const fotoTitulo = document.getElementById("foto-titulo");
+const fotoDetalle = document.getElementById("foto-detalle");
+const fotoQuitarBtn = document.getElementById("foto-quitar");
+const fotoInput = document.getElementById("foto-input");
+const fotoDialog = document.getElementById("foto-dialog");
+const fotoVideo = document.getElementById("foto-video");
+const fotoCanvas = document.getElementById("foto-canvas");
+const fotoCamaraEstado = document.getElementById("foto-camara-estado");
+const fotoCapturarBtn = document.getElementById("foto-capturar");
+const fotoElegirBtn = document.getElementById("foto-elegir");
+const fotoCerrarBtn = document.getElementById("foto-cerrar");
+const fotoCancelarDialogBtn = document.getElementById("foto-cancelar-dialog");
+const fotoForm = document.getElementById("foto-form");
 
 const RIOBAMBA = [-1.663, -78.654];
 let mapa = null;
@@ -528,6 +551,17 @@ function renderPreview(reporte, opciones = {}) {
   const telefono = reporte.telefono || titular.telefono || "";
   const correo = reporte.correo || titular.correo || "";
   const contacto = [telefono, correo].filter(Boolean).join(" · ") || "—";
+  const fotoAdjunta = Boolean(fotoVinculada);
+  const fotoPreview = fotoAdjunta
+    ? `
+      <section class="preview-section preview-photo">
+        <h4>Foto adjunta</h4>
+        ${fotoObjectUrl
+          ? `<img src="${esc(fotoObjectUrl)}" alt="Foto adjunta al reporte">`
+          : `<p class="preview-note">Foto adjunta al reporte.</p>`}
+      </section>
+    `
+    : "";
   const ciudadano = !resumen
     ? `
       <section class="preview-section">
@@ -568,6 +602,8 @@ function renderPreview(reporte, opciones = {}) {
           <p>${esc(descripcion)}</p>
         </section>
       `}
+
+      ${fotoPreview}
 
       <section class="preview-section">
         <h4>${resumen ? "Resumen del reporte" : "Ubicación"}</h4>
@@ -874,12 +910,16 @@ function showThinking() {
 
 function setBusy(value) {
   busy = value;
-  if (value) cancelarGrabacion();
-  sendBtn.disabled = value;
+  if (value) {
+    cancelarGrabacion();
+    cerrarDialogoFoto();
+  }
+  sendBtn.disabled = value || fotoSubiendo;
   newReportBtn.disabled = value;
   if (geoBtn) geoBtn.disabled = value;
   if (confirmarBtn) confirmarBtn.disabled = value || datos.latitud == null;
   actualizarBotonAudio();
+  actualizarBotonFoto();
 }
 
 function resumirTexto(texto, maximo = 170) {
@@ -1214,6 +1254,301 @@ async function iniciarGrabacion() {
   sendBtn.disabled = true;
 }
 
+/* =========================================================
+   Foto del reporte
+   ========================================================= */
+function actualizarBotonFoto() {
+  if (!fotoAgregarBtn) return;
+  fotoAgregarBtn.disabled = busy || fotoSubiendo || Boolean(reporteGuardado);
+  fotoAgregarBtn.classList.toggle("con-foto", Boolean(fotoToken));
+  const etiqueta = fotoToken
+    ? "Cambiar foto del problema"
+    : "Adjuntar foto del problema";
+  fotoAgregarBtn.setAttribute("aria-label", etiqueta);
+  fotoAgregarBtn.title = etiqueta;
+}
+
+function mostrarFotoPreview(titulo, detalle, permitirQuitar = true) {
+  if (!fotoEstado) return;
+  if (fotoObjectUrl) {
+    fotoMiniatura.src = fotoObjectUrl;
+    fotoMiniatura.hidden = false;
+  } else {
+    fotoMiniatura.removeAttribute("src");
+    fotoMiniatura.hidden = true;
+  }
+  fotoTitulo.textContent = titulo;
+  fotoDetalle.textContent = detalle;
+  fotoQuitarBtn.hidden = !permitirQuitar;
+  fotoEstado.hidden = false;
+}
+
+function borrarAdjuntoTemporal(token) {
+  if (!token) return;
+  fetch(`/api/adjuntos/imagen/${encodeURIComponent(token)}`, {
+    method: "DELETE"
+  }).catch(() => {
+    // Si falla, el temporal se limpia por vencimiento en el servidor.
+  });
+}
+
+function detenerCamaraFoto() {
+  if (fotoStream) {
+    fotoStream.getTracks().forEach((track) => track.stop());
+    fotoStream = null;
+  }
+  if (fotoVideo) {
+    fotoVideo.pause?.();
+    fotoVideo.srcObject = null;
+    fotoVideo.hidden = true;
+  }
+  if (fotoCapturarBtn) fotoCapturarBtn.disabled = true;
+}
+
+function limpiarFoto({ borrarServidor = true } = {}) {
+  const token = fotoToken;
+  const estabaVinculada = fotoVinculada;
+  detenerCamaraFoto();
+  if (fotoObjectUrl) {
+    URL.revokeObjectURL(fotoObjectUrl);
+    fotoObjectUrl = null;
+  }
+  fotoToken = null;
+  fotoVinculada = false;
+  if (fotoEstado) fotoEstado.hidden = true;
+  if (fotoMiniatura) fotoMiniatura.removeAttribute("src");
+  if (borrarServidor && token && !estabaVinculada) {
+    borrarAdjuntoTemporal(token);
+  }
+  actualizarBotonFoto();
+}
+
+async function iniciarCamaraFoto() {
+  detenerCamaraFoto();
+  fotoCamaraEstado.classList.remove("error");
+  fotoCamaraEstado.textContent = "Preparando la cámara…";
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    fotoCamaraEstado.textContent =
+      "La cámara no está disponible en este navegador. Puedes elegir un archivo.";
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" } },
+      audio: false
+    });
+    if (!fotoDialog.open) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    fotoStream = stream;
+    fotoVideo.srcObject = stream;
+    fotoVideo.hidden = false;
+    await fotoVideo.play().catch(() => {});
+    fotoCapturarBtn.disabled = false;
+    fotoCamaraEstado.textContent =
+      "Encuadra el problema y pulsa Tomar foto.";
+  } catch (error) {
+    let mensaje = "No se pudo acceder a la cámara. Puedes elegir un archivo.";
+    if (error && error.name === "NotAllowedError") {
+      mensaje = "Permiso de cámara denegado. Puedes elegir un archivo.";
+    } else if (error && error.name === "NotFoundError") {
+      mensaje = "No se encontró una cámara disponible. Puedes elegir un archivo.";
+    }
+    fotoCamaraEstado.textContent = mensaje;
+    fotoCamaraEstado.classList.add("error");
+    fotoVideo.hidden = true;
+  }
+}
+
+function abrirDialogoFoto() {
+  if (busy || fotoSubiendo || reporteGuardado) return;
+  if (!fotoDialog) {
+    fotoInput?.click();
+    return;
+  }
+  if (fotoDialog.open) return;
+  fotoDialog.showModal();
+  iniciarCamaraFoto();
+}
+
+function cerrarDialogoFoto() {
+  detenerCamaraFoto();
+  if (fotoDialog && fotoDialog.open) fotoDialog.close();
+}
+
+function capturarFoto() {
+  if (!fotoVideo.videoWidth || !fotoVideo.videoHeight) {
+    fotoCamaraEstado.textContent = "La cámara aún no está lista. Intenta de nuevo.";
+    fotoCamaraEstado.classList.add("error");
+    return;
+  }
+  const ladoMayor = Math.max(fotoVideo.videoWidth, fotoVideo.videoHeight);
+  const escala = Math.min(1, 1600 / ladoMayor);
+  fotoCanvas.width = Math.max(1, Math.round(fotoVideo.videoWidth * escala));
+  fotoCanvas.height = Math.max(1, Math.round(fotoVideo.videoHeight * escala));
+  const contexto = fotoCanvas.getContext("2d");
+  contexto.drawImage(fotoVideo, 0, 0, fotoCanvas.width, fotoCanvas.height);
+  fotoCanvas.toBlob((blob) => {
+    if (!blob) {
+      fotoCamaraEstado.textContent = "No se pudo tomar la foto. Intenta de nuevo.";
+      fotoCamaraEstado.classList.add("error");
+      return;
+    }
+    cerrarDialogoFoto();
+    subirFoto(blob, "foto.jpg");
+  }, "image/jpeg", 0.9);
+}
+
+function elegirArchivoFoto() {
+  if (!fotoInput) return;
+  fotoInput.value = "";
+  fotoInput.click();
+}
+
+async function subirFoto(archivo, nombre) {
+  if (fotoSubiendo || busy) return;
+
+  fotoSubiendo = true;
+  actualizarBotonFoto();
+  sendBtn.disabled = true;
+  if (fotoObjectUrl) URL.revokeObjectURL(fotoObjectUrl);
+  fotoObjectUrl = URL.createObjectURL(archivo);
+  mostrarFotoPreview(
+    "Subiendo foto…",
+    "Validando y reduciendo la imagen.",
+    false
+  );
+
+  const anterior = fotoToken;
+  fotoToken = null;
+  fotoVinculada = false;
+  if (anterior) borrarAdjuntoTemporal(anterior);
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
+
+  try {
+    const formData = new FormData();
+    formData.append("file", archivo, nombre || "foto.jpg");
+    const respuesta = await fetch("/api/adjuntos/imagen", {
+      method: "POST",
+      body: formData,
+      signal: controller.signal
+    });
+    const data = await respuesta.json().catch(() => ({}));
+    if (!respuesta.ok) {
+      throw new Error(
+        typeof data.detail === "string"
+          ? data.detail
+          : "No se pudo subir la foto."
+      );
+    }
+    if (!data.token) {
+      throw new Error("El servidor no devolvió la foto.");
+    }
+    fotoToken = data.token;
+    mostrarFotoPreview(
+      "Foto lista",
+      "Se analizará cuando describas el problema.",
+      true
+    );
+    mostrarAviso("Foto lista. Se analizará antes de registrar el reporte.");
+  } catch (error) {
+    if (fotoObjectUrl) {
+      URL.revokeObjectURL(fotoObjectUrl);
+      fotoObjectUrl = null;
+    }
+    fotoEstado.hidden = true;
+    const mensaje = error.name === "AbortError"
+      ? "La subida de la foto tardó demasiado. Intenta de nuevo."
+      : error instanceof TypeError
+        ? "No se pudo conectar con el servidor."
+        : error.message || "No se pudo subir la foto.";
+    mostrarAviso(mensaje, "error");
+  } finally {
+    clearTimeout(timeout);
+    fotoSubiendo = false;
+    actualizarBotonFoto();
+    sendBtn.disabled = busy;
+  }
+}
+
+function quitarFoto() {
+  if (fotoVinculada) {
+    mostrarAviso("La foto ya está vinculada al reporte.", "error");
+    return;
+  }
+  const token = fotoToken;
+  limpiarFoto({ borrarServidor: false });
+  if (token) borrarAdjuntoTemporal(token);
+  mostrarAviso("Foto quitada.");
+}
+
+function actualizarEstadoFoto(adjunto, aviso = "") {
+  if (aviso) mostrarAviso(aviso, "error");
+  if (!adjunto) return;
+
+  const estado = adjunto.estado;
+  if (estado === "vinculada") {
+    fotoVinculada = true;
+    fotoToken = null;
+    mostrarFotoPreview(
+      "Foto adjunta al reporte",
+      "Evidencia vinculada correctamente.",
+      false
+    );
+  } else if (estado === "aceptada") {
+    mostrarFotoPreview(
+      "Foto aceptada",
+      "Se adjuntará al registrar el reporte.",
+      true
+    );
+  } else if (estado === "rechazada" || estado === "eliminada") {
+    fotoToken = null;
+    fotoVinculada = false;
+    mostrarFotoPreview(
+      "Foto no utilizada",
+      adjunto.motivo || "La foto no se pudo usar como evidencia.",
+      true
+    );
+  } else if (estado === "temporal" && fotoToken) {
+    mostrarFotoPreview(
+      "Foto lista",
+      "Se analizará cuando describas el problema.",
+      true
+    );
+  }
+  actualizarBotonFoto();
+}
+
+fotoAgregarBtn?.addEventListener("click", abrirDialogoFoto);
+fotoQuitarBtn?.addEventListener("click", quitarFoto);
+fotoCapturarBtn?.addEventListener("click", capturarFoto);
+fotoElegirBtn?.addEventListener("click", elegirArchivoFoto);
+fotoCerrarBtn?.addEventListener("click", cerrarDialogoFoto);
+fotoCancelarDialogBtn?.addEventListener("click", cerrarDialogoFoto);
+fotoDialog?.addEventListener("click", (event) => {
+  if (event.target === fotoDialog) cerrarDialogoFoto();
+});
+fotoForm?.addEventListener("submit", (event) => event.preventDefault());
+fotoInput?.addEventListener("change", () => {
+  const archivo = fotoInput.files?.[0];
+  if (!archivo) return;
+  if (archivo.type && !["image/jpeg", "image/png", "image/webp"].includes(archivo.type)) {
+    mostrarAviso("Usa una foto JPEG, PNG o WebP.", "error");
+    return;
+  }
+  if (archivo.size > 10 * 1024 * 1024) {
+    mostrarAviso("La foto supera el límite de 10 MB.", "error");
+    return;
+  }
+  cerrarDialogoFoto();
+  subirFoto(archivo, archivo.name);
+});
+
 function mostrarCodigoSeguimiento(codigo) {
   if (!codigo) return;
 
@@ -1332,6 +1667,7 @@ function iniciarChat() {
   datos = datosVacios();
   reporteGuardado = null;
   reporteSeleccionado = null;
+  limpiarFoto({ borrarServidor: true });
   messagesEl.innerHTML = "";
   input.value = "";
   ocultarAviso();
@@ -1344,7 +1680,9 @@ function iniciarChat() {
 
 async function enviarTexto(texto, evento = null) {
   const text = texto.trim();
-  if (!text || busy) return;
+  if (busy || fotoSubiendo) return;
+  if (!text && !fotoToken) return;
+  const mensaje = text || "Adjunté una foto del problema.";
 
   if (reporteGuardado) {
     reporteGuardado = null;
@@ -1360,8 +1698,8 @@ async function enviarTexto(texto, evento = null) {
   ocultarAviso();
   input.value = "";
 
-  history.push({ role: "user", content: text });
-  const userRow = addBubble("user", text);
+  history.push({ role: "user", content: mensaje });
+  const userRow = addBubble("user", mensaje);
   const thinkingRow = showThinking();
 
   try {
@@ -1372,7 +1710,8 @@ async function enviarTexto(texto, evento = null) {
         model,
         messages: history.map(({ role, content }) => ({ role, content })),
         datos,
-        evento
+        evento,
+        adjunto: fotoToken || null
       })
     });
 
@@ -1387,6 +1726,8 @@ async function enviarTexto(texto, evento = null) {
     thinkingRow.remove();
     addBubble("assistant", data.respuesta, { model, seconds: data.seconds });
 
+    actualizarEstadoFoto(data.adjunto, data.adjunto_aviso || "");
+
     if (data.guardado) {
       limpiarMapa();
       const reporte = {
@@ -1399,7 +1740,9 @@ async function enviarTexto(texto, evento = null) {
       actualizarDatos();
       mostrarCodigoSeguimiento(data.codigo_seguimiento);
       mostrarInvitacionCuenta(reporte);
-      mostrarAviso(data.reporte_id ? `Reporte #${data.reporte_id} registrado` : "Reporte registrado");
+      if (!data.adjunto_aviso) {
+        mostrarAviso(data.reporte_id ? `Reporte #${data.reporte_id} registrado` : "Reporte registrado");
+      }
       mostrarPanelesReporte();
     } else {
       actualizarDatos();
@@ -1459,7 +1802,10 @@ audioDialog.addEventListener("click", (event) => {
 audioForm.addEventListener("submit", (event) => {
   event.preventDefault();
 });
-window.addEventListener("beforeunload", detenerStreamAudio);
+window.addEventListener("beforeunload", () => {
+  detenerStreamAudio();
+  detenerCamaraFoto();
+});
 
 toggleLeftBtn.addEventListener("click", () => alternarPanel("left"));
 toggleRightBtn.addEventListener("click", () => alternarPanel("right"));
@@ -1546,5 +1892,6 @@ cargarSesionCuenta();
 renderCuentaArea();
 iniciarChat();
 actualizarBotonAudio();
+actualizarBotonFoto();
 if (sesionCuenta) cargarReportesCuenta();
 input.focus();

@@ -67,11 +67,21 @@
           <button id="audio-detener" class="audio-accion" type="button">Detener</button>
           <button id="audio-cancelar" class="audio-accion audio-secondary" type="button">Cancelar</button>
         </div>
+        <div id="foto-estado" class="foto-estado" hidden aria-live="polite">
+          <img id="foto-miniatura" class="foto-miniatura" alt="Foto adjunta al reporte">
+          <div class="foto-copy">
+            <strong id="foto-titulo">Foto adjunta</strong>
+            <span id="foto-detalle">Se analizará al enviar el reporte.</span>
+          </div>
+          <button id="foto-quitar" class="foto-quitar" type="button" aria-label="Quitar foto"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </div>
         <form id="form">
+          <button id="foto-agregar" class="composer-icon" type="button" aria-label="Adjuntar foto del problema" title="Adjuntar foto del problema"><i class="fa-solid fa-camera" aria-hidden="true"></i></button>
           <button id="audio-grabar" class="composer-icon" type="button" aria-label="Grabar nota de voz" aria-pressed="false" title="Grabar nota de voz"><i class="fa-solid fa-microphone" aria-hidden="true"></i></button>
           <input id="input" type="text" placeholder="Escribe un mensaje..." autocomplete="off" aria-label="Mensaje para GANESHA">
           <button id="send" type="submit">Enviar</button>
         </form>
+        <input id="foto-input" type="file" accept="image/jpeg,image/png,image/webp" hidden>
         <div id="aviso" class="aviso" role="status" aria-live="polite"></div>
       </div>
     </main>
@@ -140,6 +150,31 @@
         <button id="audio-aceptar" type="button" disabled>Acepto y grabar</button>
         <button id="audio-cancelar-dialog" type="button" class="cuenta-secondary">Cancelar</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="foto-dialog" class="cuenta-dialog foto-dialog">
+    <form id="foto-form" method="dialog">
+      <div class="cuenta-dialog-head">
+        <div>
+          <p class="cuenta-eyebrow">Foto del problema</p>
+          <h2>Adjuntar una foto</h2>
+        </div>
+        <button id="foto-cerrar" class="panel-close" type="button" aria-label="Cerrar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </div>
+      <p class="cuenta-desc">
+        La foto se analizará localmente para verificar que corresponda al problema. No incluyas documentos de identidad, placas legibles, rostros ni datos de terceros: esas imágenes se rechazan. La foto se elimina si no se usa en un reporte.
+      </p>
+      <div class="foto-camara">
+        <video id="foto-video" autoplay playsinline muted></video>
+        <canvas id="foto-canvas" hidden></canvas>
+        <p id="foto-camara-estado" class="foto-camara-estado" aria-live="polite">Preparando la cámara…</p>
+      </div>
+      <div class="cuenta-actions">
+        <button id="foto-capturar" type="button" disabled>Tomar foto</button>
+        <button id="foto-elegir" type="button" class="cuenta-secondary">Elegir archivo</button>
+      </div>
+      <button id="foto-cancelar-dialog" type="button" class="cuenta-secondary">Cancelar</button>
     </form>
   </dialog>
 

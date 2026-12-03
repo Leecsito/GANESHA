@@ -640,6 +640,85 @@ function iniciar(sesion) {
     );
     fragmento.append(problema);
 
+    const evidencia = crearSeccionDetalle("Evidencia fotográfica");
+    const adjunto = reporte.adjunto;
+    if (adjunto) {
+      const figura = crearElemento("div", "op-evidence");
+      const enlace = document.createElement("a");
+      enlace.href = `/api/admin/reportes/${reporte.id}/adjunto`;
+      enlace.target = "_blank";
+      enlace.rel = "noopener";
+      enlace.className = "op-evidence-link";
+      enlace.setAttribute("aria-label", "Abrir la foto del reporte");
+      const imagen = document.createElement("img");
+      imagen.src = `/api/admin/reportes/${reporte.id}/adjunto`;
+      imagen.alt = "Evidencia fotográfica del reporte";
+      imagen.loading = "lazy";
+      enlace.append(imagen);
+      figura.append(enlace);
+
+      const metadatos = crearElemento("dl", "op-grid");
+      crearDato(
+        metadatos,
+        "Descripción de la IA",
+        adjunto.descripcion_ia || "-"
+      );
+      crearDato(
+        metadatos,
+        "Probabilidad de relación",
+        adjunto.probabilidad_relacion === null ||
+        adjunto.probabilidad_relacion === undefined
+          ? "-"
+          : `${Math.round(Number(adjunto.probabilidad_relacion) * 100)} %`
+      );
+      crearDato(
+        metadatos,
+        "Categoría sugerida",
+        adjunto.categoria_sugerida || "-"
+      );
+      crearDato(
+        metadatos,
+        "Subcategoría sugerida",
+        adjunto.subcategoria_sugerida || "-"
+      );
+      crearDato(
+        metadatos,
+        "Dimensiones",
+        adjunto.ancho && adjunto.alto
+          ? `${adjunto.ancho} × ${adjunto.alto} px`
+          : "-"
+      );
+      crearDato(
+        metadatos,
+        "Tamaño",
+        Number.isFinite(Number(adjunto.tamano_bytes))
+          ? `${(Number(adjunto.tamano_bytes) / (1024 * 1024)).toFixed(2)} MB`
+          : "-"
+      );
+      crearDato(metadatos, "Capturada", adjunto.creado_en || "-");
+      figura.append(metadatos);
+
+      const marcas = [];
+      if (adjunto.contiene_rostros) marcas.push("rostros");
+      if (adjunto.contiene_placas) marcas.push("placas");
+      if (adjunto.contiene_documento) marcas.push("documento");
+      if (marcas.length) {
+        figura.append(
+          crearElemento(
+            "p",
+            "op-evidence-warning",
+            `La imagen contiene ${marcas.join(", ")}. Revisa su uso antes de compartirla.`
+          )
+        );
+      }
+      evidencia.append(figura);
+    } else {
+      evidencia.append(
+        crearElemento("p", "op-hint", "Sin foto adjunta.")
+      );
+    }
+    fragmento.append(evidencia);
+
     const ciudadano = crearSeccionDetalle("Ciudadano y ubicación");
     const datos = crearElemento("dl", "op-grid");
     crearDato(datos, "Nombre", reporte.ciudadano);

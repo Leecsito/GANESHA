@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 os.environ["GANESHA_PRELOAD_AUDIO"] = "0"
+os.environ["GANESHA_CLEANUP_ADJUNTOS"] = "0"
 
 from fastapi.testclient import TestClient
 

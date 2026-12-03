@@ -1,8 +1,10 @@
 """Chat web para registrar reportes ciudadanos en PostgreSQL."""
 
 import asyncio
+import base64
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -12,7 +14,7 @@ import threading
 import time
 import unicodedata
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -20,7 +22,8 @@ import psycopg
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from psycopg.rows import dict_row
+from pydantic import BaseModel, Field, ValidationError
 
 from comun import conectar
 
@@ -62,6 +65,74 @@ AUDIO_INTENTOS: dict[str, list[float]] = {}
 AUDIO_LOCK = threading.Lock()
 AUDIO_SEMAFORO = asyncio.Semaphore(1)
 
+# --- Foto por reporte (Fase 2) ---
+ADJUNTOS_DIR = BASE_DIR / "adjuntos"
+VISION_MODELO = "qwen3-vl:2b-instruct"
+VISION_TIMEOUT = 90
+VISION_SEMAFORO = asyncio.Semaphore(1)
+IMAGEN_MAX_BYTES = 10 * 1024 * 1024
+IMAGEN_MAX_PIXELES = 20_000_000
+IMAGEN_MAX_LADO = 1600
+IMAGEN_CALIDAD = 85
+IMAGEN_RATE_LIMITE = 10
+IMAGEN_RATE_VENTANA = 60 * 60
+ADJUNTOS_TTL_HORAS = 24
+IMAGEN_FORMATOS = {"JPEG", "PNG", "WEBP"}
+IMAGEN_MIME_SALIDA = "image/jpeg"
+GANESHA_CLEANUP_ADJUNTOS = os.getenv(
+    "GANESHA_CLEANUP_ADJUNTOS", "1"
+).lower() not in {"0", "false", "no"}
+
+IMAGEN_INTENTOS: dict[str, list[float]] = {}
+IMAGEN_LOCK = threading.Lock()
+
+VISION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "descripcion": {"type": "string"},
+        "relacionada": {"type": "boolean"},
+        "probabilidad_relacion": {"type": "number"},
+        "categoria_sugerida": {"type": "string"},
+        "subcategoria_sugerida": {"type": "string"},
+        "motivo": {"type": "string"},
+        "contiene_rostros": {"type": "boolean"},
+        "contiene_placas": {"type": "boolean"},
+        "contiene_documento": {"type": "boolean"},
+        "contenido_inapropiado": {"type": "boolean"},
+    },
+    "required": [
+        "descripcion",
+        "relacionada",
+        "probabilidad_relacion",
+        "categoria_sugerida",
+        "subcategoria_sugerida",
+        "motivo",
+        "contiene_rostros",
+        "contiene_placas",
+        "contiene_documento",
+        "contenido_inapropiado",
+    ],
+}
+
+VISION_PROMPT = (
+    "Eres un analizador de fotos para reportes municipales de Riobamba, Ecuador. "
+    "Recibes una foto y el contexto de un reporte ciudadano en curso. "
+    "Devuelve SOLO el objeto JSON del esquema, sin markdown ni texto adicional. "
+    "La foto es 'relacionada' solo si muestra evidencia visual del mismo problema "
+    "urbano descrito; si no se ve el problema, 'relacionada' debe ser false aunque "
+    "el texto del reporte lo mencione. No uses el contexto para inventar objetos, "
+    "animales, basura, vehículos o condiciones que no aparecen en la imagen. "
+    "No identifiques personas, no transcribas placas ni documentos y no describas "
+    "datos personales. Si detectas un documento de identidad, una placa legible, "
+    "rostros identificables o contenido inapropiado, marca el booleano correspondiente. "
+    "'descripcion' debe describir únicamente lo que se ve en la imagen, sin copiar "
+    "literalmente los hechos del reporte, sin nombres, sin direcciones exactas y sin "
+    "datos de terceros. "
+    "'probabilidad_relacion' es un número entre 0 y 1. "
+    "Usa los nombres de categorías y subcategorías del catálogo municipal si puedes; "
+    "si no, usa una descripción breve."
+)
+
 _WHISPER_MODELO = None
 _WHISPER_ERROR = None
 _WHISPER_LOCK = threading.Lock()
@@ -81,6 +152,22 @@ class AudioDuracionInvalida(Exception):
 
 class AudioSinVoz(Exception):
     """El audio no contiene voz reconocible."""
+
+
+class ImagenNoDisponible(Exception):
+    """Pillow no está disponible."""
+
+
+class ImagenFormatoInvalido(Exception):
+    """El contenido no es una imagen permitida."""
+
+
+class ImagenDimensionesInvalidas(Exception):
+    """La imagen supera el límite de píxeles."""
+
+
+class VisionNoDisponible(Exception):
+    """El modelo de visión no respondió o devolvió JSON inválido."""
 
 # Alfabeto sin caracteres ambiguos (sin 0/O, 1/I/L) para el código público.
 ALFABETO_CODIGO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -420,9 +507,29 @@ def _precargar_audio_en_segundo_plano() -> None:
     ).start()
 
 
+def _limpiar_adjuntos_en_segundo_plano() -> None:
+    """Elimina fotos temporales vencidas sin retrasar el arranque."""
+    if not GANESHA_CLEANUP_ADJUNTOS:
+        return
+
+    def limpiar() -> None:
+        try:
+            _limpiar_adjuntos_expirados()
+        except Exception:
+            # La limpieza es oportunista; el chat sigue funcionando.
+            pass
+
+    threading.Thread(
+        target=limpiar,
+        name="ganesha-adjuntos-cleanup",
+        daemon=True,
+    ).start()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _precargar_audio_en_segundo_plano()
+    _limpiar_adjuntos_en_segundo_plano()
     yield
 
 
@@ -479,6 +586,20 @@ class ChatRequest(BaseModel):
     messages: list[Message]
     datos: Datos = Field(default_factory=Datos)
     evento: str | None = None
+    adjunto: str | None = None
+
+
+class VisionResultado(BaseModel):
+    descripcion: str = ""
+    relacionada: bool = False
+    probabilidad_relacion: float = Field(default=0.0, ge=0.0, le=1.0)
+    categoria_sugerida: str | None = None
+    subcategoria_sugerida: str | None = None
+    motivo: str | None = None
+    contiene_rostros: bool = False
+    contiene_placas: bool = False
+    contiene_documento: bool = False
+    contenido_inapropiado: bool = False
 
 
 class CuentaRequest(BaseModel):
@@ -3083,7 +3204,9 @@ def generar_codigo_seguimiento() -> str:
 
 
 def guardar_reporte(
-    datos: dict, subcategoria_id: int
+    datos: dict,
+    subcategoria_id: int,
+    adjunto_token: str | None = None,
 ) -> tuple[int, str]:
     """Reutiliza o crea el ciudadano y crea el reporte con código público."""
     if not datos.get("cedula"):
@@ -3155,7 +3278,21 @@ def guardar_reporte(
                                 datos["descripcion"],
                             ),
                         )
-                        return cur.fetchone()[0], codigo
+                        reporte_id = cur.fetchone()[0]
+                        if adjunto_token:
+                            cur.execute(
+                                """
+                                UPDATE reportes_adjuntos
+                                   SET reporte_id = %s,
+                                       estado = 'vinculada',
+                                       expira_en = NULL
+                                 WHERE token = %s
+                                   AND reporte_id IS NULL
+                                   AND estado = 'aceptada'
+                                """,
+                                (reporte_id, adjunto_token),
+                            )
+                        return reporte_id, codigo
         except psycopg.errors.UniqueViolation as error:
             restriccion = getattr(error.diag, "constraint_name", "") or ""
             if "codigo_seguimiento" not in restriccion:
@@ -3572,6 +3709,458 @@ def _permitir_audio(ip: str) -> bool:
         return True
 
 
+# --- Adjuntos de imagen (Fase 2) ---
+
+
+def _permitir_imagen(ip: str) -> bool:
+    """10 fotos por IP cada hora; el estado se pierde al reiniciar."""
+    ahora = time.monotonic()
+    with IMAGEN_LOCK:
+        recientes = [
+            marca
+            for marca in IMAGEN_INTENTOS.get(ip, [])
+            if ahora - marca < IMAGEN_RATE_VENTANA
+        ]
+        if len(recientes) >= IMAGEN_RATE_LIMITE:
+            IMAGEN_INTENTOS[ip] = recientes
+            return False
+        recientes.append(ahora)
+        IMAGEN_INTENTOS[ip] = recientes
+        return True
+
+
+def _preparar_imagen(data: bytes) -> dict:
+    """Valida, orienta, reduce y normaliza la foto a JPEG sin metadatos."""
+    try:
+        from PIL import Image, ImageOps, UnidentifiedImageError
+    except Exception as error:
+        raise ImagenNoDisponible from error
+
+    if not data:
+        raise ImagenFormatoInvalido
+
+    try:
+        with Image.open(io.BytesIO(data)) as original:
+            formato = (original.format or "").upper()
+            if formato not in IMAGEN_FORMATOS:
+                raise ImagenFormatoInvalido
+            if getattr(original, "is_animated", False):
+                raise ImagenFormatoInvalido
+            ancho, alto = original.size
+            if ancho <= 0 or alto <= 0:
+                raise ImagenFormatoInvalido
+            if ancho * alto > IMAGEN_MAX_PIXELES:
+                raise ImagenDimensionesInvalidas
+            original.load()
+            imagen = ImageOps.exif_transpose(original)
+    except (
+        ImagenNoDisponible,
+        ImagenFormatoInvalido,
+        ImagenDimensionesInvalidas,
+    ):
+        raise
+    except UnidentifiedImageError as error:
+        raise ImagenFormatoInvalido from error
+    except Exception as error:
+        raise ImagenFormatoInvalido from error
+
+    if max(imagen.size) > IMAGEN_MAX_LADO:
+        imagen.thumbnail(
+            (IMAGEN_MAX_LADO, IMAGEN_MAX_LADO),
+            Image.Resampling.LANCZOS,
+        )
+
+    if imagen.mode in ("RGBA", "LA") or (
+        imagen.mode == "P" and "transparency" in imagen.info
+    ):
+        fondo = Image.new("RGB", imagen.size, (255, 255, 255))
+        rgba = imagen.convert("RGBA")
+        fondo.paste(rgba, mask=rgba.getchannel("A"))
+        imagen = fondo
+    elif imagen.mode != "RGB":
+        imagen = imagen.convert("RGB")
+
+    salida = io.BytesIO()
+    imagen.save(
+        salida,
+        format="JPEG",
+        quality=IMAGEN_CALIDAD,
+        optimize=True,
+    )
+    contenido = salida.getvalue()
+    if not contenido:
+        raise ImagenFormatoInvalido
+
+    return {
+        "data": contenido,
+        "mime": IMAGEN_MIME_SALIDA,
+        "ancho": imagen.width,
+        "alto": imagen.height,
+        "tamano_bytes": len(contenido),
+        "hash_sha256": hashlib.sha256(contenido).hexdigest(),
+    }
+
+
+def _ruta_adjunto(nombre: str | None) -> Path | None:
+    """Resuelve un nombre de archivo dentro de la carpeta de adjuntos."""
+    if not nombre:
+        return None
+    base = ADJUNTOS_DIR.resolve()
+    ruta = (base / Path(nombre).name).resolve()
+    if ruta.parent != base:
+        return None
+    return ruta
+
+
+def _guardar_archivo_adjunto(token: str, contenido: bytes) -> str:
+    """Escribe la foto normalizada y devuelve solo el nombre relativo."""
+    ADJUNTOS_DIR.mkdir(parents=True, exist_ok=True)
+    nombre = f"{token}.jpg"
+    (ADJUNTOS_DIR / nombre).write_bytes(contenido)
+    return nombre
+
+
+def _borrar_archivo_adjunto(nombre: str | None) -> None:
+    ruta = _ruta_adjunto(nombre)
+    if not ruta:
+        return
+    try:
+        ruta.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _insertar_adjunto(token: str, nombre: str, datos: dict) -> int:
+    """Registra la foto temporal; la visión se ejecuta después, en /chat."""
+    expira = datetime.now() + timedelta(hours=ADJUNTOS_TTL_HORAS)
+    with conectar() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO reportes_adjuntos
+                    (token, estado, ruta, mime, tamano_bytes, ancho, alto,
+                     hash_sha256, expira_en)
+                VALUES (%s, 'temporal', %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    token,
+                    nombre,
+                    datos["mime"],
+                    datos["tamano_bytes"],
+                    datos["ancho"],
+                    datos["alto"],
+                    datos["hash_sha256"],
+                    expira,
+                ),
+            )
+            return cur.fetchone()[0]
+
+
+def _cargar_adjunto(token: str | None) -> dict | None:
+    """Carga una foto por su token público; nunca devuelve la ruta al cliente."""
+    if not token:
+        return None
+    with conectar() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, token, reporte_id, estado, ruta, mime,
+                       tamano_bytes, ancho, alto, hash_sha256,
+                       descripcion_ia,
+                       probabilidad_relacion::float8 AS probabilidad_relacion,
+                       categoria_sugerida, subcategoria_sugerida,
+                       contiene_rostros, contiene_placas, contiene_documento,
+                       motivo_rechazo, creado_en, expira_en
+                  FROM reportes_adjuntos
+                 WHERE token = %s
+                """,
+                (token,),
+            )
+            return cur.fetchone()
+
+
+def _evaluar_resultado_vision(resultado: VisionResultado) -> tuple[bool, str | None]:
+    """Reglas deterministas de aceptación; la probabilidad no decide sola."""
+    if resultado.contiene_documento:
+        return False, "La imagen parece contener un documento de identidad."
+    if resultado.contenido_inapropiado:
+        return False, "La imagen contiene contenido inapropiado."
+    if not resultado.relacionada:
+        return False, "La imagen no está relacionada con el reporte."
+    return True, None
+
+
+def _actualizar_analisis_adjunto(
+    adjunto: dict, resultado: VisionResultado
+) -> bool:
+    """Guarda el análisis una sola vez y elimina la foto si fue rechazada."""
+    aceptada, motivo = _evaluar_resultado_vision(resultado)
+    ruta_borrar = None if aceptada else adjunto.get("ruta")
+    descripcion = texto_limitado(resultado.descripcion, 4000)
+    if aceptada and not descripcion:
+        descripcion = "Sin descripción generada."
+    categoria = texto_limitado(resultado.categoria_sugerida, 50)
+    subcategoria = texto_limitado(resultado.subcategoria_sugerida, 60)
+    probabilidad = round(min(1.0, max(0.0, resultado.probabilidad_relacion)), 2)
+
+    with conectar() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE reportes_adjuntos
+                   SET estado = %s,
+                       ruta = %s,
+                       descripcion_ia = %s,
+                       probabilidad_relacion = %s,
+                       categoria_sugerida = %s,
+                       subcategoria_sugerida = %s,
+                       contiene_rostros = %s,
+                       contiene_placas = %s,
+                       contiene_documento = %s,
+                       motivo_rechazo = %s
+                 WHERE id = %s
+                   AND reporte_id IS NULL
+                """,
+                (
+                    "aceptada" if aceptada else "rechazada",
+                    adjunto.get("ruta") if aceptada else None,
+                    descripcion,
+                    probabilidad,
+                    categoria,
+                    subcategoria,
+                    resultado.contiene_rostros,
+                    resultado.contiene_placas,
+                    resultado.contiene_documento,
+                    motivo,
+                    adjunto["id"],
+                ),
+            )
+
+    if ruta_borrar:
+        _borrar_archivo_adjunto(ruta_borrar)
+    return aceptada
+
+
+def _eliminar_adjunto_temporal(token: str) -> str:
+    """Elimina solo fotos temporales; las vinculadas a un reporte no se tocan."""
+    adjunto = _cargar_adjunto(token)
+    if not adjunto:
+        return "no_encontrado"
+    if adjunto.get("reporte_id") is not None or adjunto.get("estado") == "vinculada":
+        return "vinculado"
+    if adjunto.get("estado") == "eliminada":
+        return "eliminado"
+    if adjunto.get("estado") not in ("temporal", "aceptada", "rechazada"):
+        return "no_permitido"
+
+    with conectar() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE reportes_adjuntos
+                   SET estado = 'eliminada', ruta = NULL
+                 WHERE id = %s AND reporte_id IS NULL
+                """,
+                (adjunto["id"],),
+            )
+            if cur.rowcount == 0:
+                return "vinculado"
+
+    _borrar_archivo_adjunto(adjunto.get("ruta"))
+    return "eliminado"
+
+
+def _limpiar_adjuntos_expirados() -> None:
+    """Marca y borra temporales vencidos; no toca fotos vinculadas."""
+    with conectar() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, ruta
+                  FROM reportes_adjuntos
+                 WHERE reporte_id IS NULL
+                   AND estado IN ('temporal', 'aceptada')
+                   AND expira_en IS NOT NULL
+                   AND expira_en < NOW()
+                """
+            )
+            filas = cur.fetchall()
+            if filas:
+                cur.execute(
+                    """
+                    UPDATE reportes_adjuntos
+                       SET estado = 'eliminada', ruta = NULL
+                     WHERE id = ANY(%s)
+                    """,
+                    ([fila["id"] for fila in filas],),
+                )
+
+    for fila in filas:
+        _borrar_archivo_adjunto(fila.get("ruta"))
+
+
+def _contexto_vision(datos: dict, texto_usuario: str = "") -> dict:
+    hechos = " ".join(datos.get("hechos") or []).strip()
+    if not hechos:
+        hechos = (datos.get("descripcion") or texto_usuario or "").strip()
+    return {
+        "categoria": datos.get("categoria") or "Sin clasificar",
+        "subcategoria": datos.get("subcategoria") or "Sin clasificar",
+        "hechos": hechos[:1200],
+    }
+
+
+def _vision_contexto_suficiente(datos: dict) -> bool:
+    return bool(
+        datos.get("subcategoria")
+        and (datos.get("hechos") or datos.get("descripcion"))
+    )
+
+
+def _prompt_vision(contexto: dict) -> str:
+    return (
+        VISION_PROMPT
+        + "\n\nReporte en curso:"
+        + f"\n- Categoría: {contexto['categoria']}"
+        + f"\n- Subcategoría: {contexto['subcategoria']}"
+        + f"\n- Hechos: {contexto['hechos']}"
+    )
+
+
+def _parsear_json_vision(texto: str) -> dict | None:
+    limpio = (texto or "").strip()
+    limpio = re.sub(r"^```(?:json)?\s*", "", limpio, flags=re.I)
+    limpio = re.sub(r"\s*```$", "", limpio)
+    try:
+        valor = json.loads(limpio)
+        return valor if isinstance(valor, dict) else None
+    except (TypeError, ValueError):
+        pass
+    inicio = limpio.find("{")
+    fin = limpio.rfind("}")
+    if inicio >= 0 and fin > inicio:
+        try:
+            valor = json.loads(limpio[inicio : fin + 1])
+            return valor if isinstance(valor, dict) else None
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+async def _analizar_imagen_vision(ruta: Path, contexto: dict) -> VisionResultado:
+    """Analiza una foto con el modelo de visión local; no persiste nada."""
+    try:
+        contenido = ruta.read_bytes()
+    except OSError as error:
+        raise VisionNoDisponible from error
+    if not contenido:
+        raise VisionNoDisponible
+
+    payload = {
+        "model": VISION_MODELO,
+        "messages": [
+            {
+                "role": "user",
+                "content": _prompt_vision(contexto),
+                "images": [base64.b64encode(contenido).decode("ascii")],
+            }
+        ],
+        "stream": False,
+        "format": VISION_SCHEMA,
+        "options": {
+            "temperature": 0,
+            "num_predict": 300,
+            "num_ctx": 8192,
+        },
+        "keep_alive": "5m",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=VISION_TIMEOUT) as client:
+            response = await client.post(OLLAMA_URL, json=payload)
+            response.raise_for_status()
+            data = response.json()
+    except (httpx.HTTPError, TypeError, ValueError) as error:
+        raise VisionNoDisponible from error
+
+    try:
+        content = data["message"]["content"]
+    except (KeyError, TypeError) as error:
+        raise VisionNoDisponible from error
+
+    parsed = _parsear_json_vision(content)
+    if not parsed:
+        raise VisionNoDisponible
+
+    if "probabilidad_relacion" not in parsed and "confianza" in parsed:
+        parsed["probabilidad_relacion"] = parsed["confianza"]
+    try:
+        probabilidad = float(parsed.get("probabilidad_relacion", 0))
+    except (TypeError, ValueError):
+        probabilidad = 0.0
+    parsed["probabilidad_relacion"] = min(1.0, max(0.0, probabilidad))
+
+    for clave in (
+        "descripcion",
+        "categoria_sugerida",
+        "subcategoria_sugerida",
+        "motivo",
+    ):
+        if parsed.get(clave) is not None:
+            parsed[clave] = str(parsed[clave])
+    for clave in (
+        "relacionada",
+        "contiene_rostros",
+        "contiene_placas",
+        "contiene_documento",
+        "contenido_inapropiado",
+    ):
+        parsed[clave] = bool(parsed.get(clave, False))
+
+    try:
+        return VisionResultado(**parsed)
+    except (ValidationError, TypeError, ValueError) as error:
+        raise VisionNoDisponible from error
+
+
+async def _procesar_vision_adjunto(
+    adjunto: dict | None, datos: dict, texto_usuario: str = ""
+) -> dict | None:
+    """Analiza la foto una sola vez; los turnos siguientes reutilizan el resultado."""
+    if not adjunto or adjunto.get("descripcion_ia"):
+        return adjunto
+    if adjunto.get("reporte_id") is not None:
+        return adjunto
+    if adjunto.get("estado") not in ("temporal", "aceptada"):
+        return adjunto
+    if not _vision_contexto_suficiente(datos):
+        return adjunto
+
+    ruta = _ruta_adjunto(adjunto.get("ruta"))
+    if not ruta or not ruta.is_file():
+        raise VisionNoDisponible
+
+    contexto = _contexto_vision(datos, texto_usuario)
+    async with VISION_SEMAFORO:
+        resultado = await _analizar_imagen_vision(ruta, contexto)
+    await asyncio.to_thread(_actualizar_analisis_adjunto, adjunto, resultado)
+    return await asyncio.to_thread(_cargar_adjunto, adjunto["token"])
+
+
+def _adjunto_publico(adjunto: dict | None) -> dict | None:
+    """Estado mínimo para el chat; la descripción de la IA solo vive en admisha."""
+    if not adjunto:
+        return None
+    estado = adjunto.get("estado") or "temporal"
+    return {
+        "token": adjunto.get("token"),
+        "estado": estado,
+        "analizada": bool(adjunto.get("descripcion_ia")),
+        "motivo": adjunto.get("motivo_rechazo") if estado == "rechazada" else None,
+    }
+
+
 @app.post("/api/adjuntos/audio")
 async def transcribir_audio(
     request: Request, file: UploadFile = File(...)
@@ -3633,6 +4222,114 @@ async def transcribir_audio(
     }
 
 
+@app.post("/api/adjuntos/imagen")
+async def subir_imagen(
+    request: Request, file: UploadFile = File(...)
+):
+    """Guarda una foto temporal normalizada; el análisis ocurre en /chat."""
+    inicio = time.perf_counter()
+    ip = request.client.host if request.client else "desconocida"
+    if not _permitir_imagen(ip):
+        raise HTTPException(
+            status_code=429,
+            detail="Límite de fotos alcanzado. Intenta de nuevo más tarde.",
+        )
+
+    try:
+        data = await file.read(IMAGEN_MAX_BYTES + 1)
+    finally:
+        await file.close()
+
+    if not data:
+        raise HTTPException(status_code=422, detail="La imagen está vacía.")
+    if len(data) > IMAGEN_MAX_BYTES:
+        raise HTTPException(
+            status_code=413, detail="La imagen supera el límite de 10 MB."
+        )
+
+    try:
+        preparada = await asyncio.to_thread(_preparar_imagen, data)
+    except ImagenNoDisponible:
+        raise HTTPException(
+            status_code=503, detail="El procesamiento de imágenes no está disponible"
+        )
+    except ImagenDimensionesInvalidas:
+        raise HTTPException(
+            status_code=422,
+            detail="La imagen supera el límite de 20 megapíxeles.",
+        )
+    except ImagenFormatoInvalido:
+        raise HTTPException(
+            status_code=415,
+            detail="Formato de imagen no admitido. Usa JPEG, PNG o WebP.",
+        )
+
+    if GANESHA_CLEANUP_ADJUNTOS:
+        try:
+            await asyncio.to_thread(_limpiar_adjuntos_expirados)
+        except psycopg.Error:
+            pass
+
+    token = secrets.token_urlsafe(24)
+    nombre = None
+    try:
+        nombre = await asyncio.to_thread(
+            _guardar_archivo_adjunto, token, preparada["data"]
+        )
+        await asyncio.to_thread(
+            _insertar_adjunto, token, nombre, preparada
+        )
+    except psycopg.OperationalError:
+        if nombre:
+            await asyncio.to_thread(_borrar_archivo_adjunto, nombre)
+        raise HTTPException(
+            status_code=503, detail="No se pudo conectar con PostgreSQL"
+        )
+    except psycopg.Error:
+        if nombre:
+            await asyncio.to_thread(_borrar_archivo_adjunto, nombre)
+        raise HTTPException(
+            status_code=500, detail="No se pudo guardar la imagen"
+        )
+
+    return {
+        "token": token,
+        "mime": preparada["mime"],
+        "ancho": preparada["ancho"],
+        "alto": preparada["alto"],
+        "tamano_bytes": preparada["tamano_bytes"],
+        "seconds": round(time.perf_counter() - inicio, 2),
+    }
+
+
+@app.delete("/api/adjuntos/imagen/{token}")
+def eliminar_imagen(token: str):
+    """Elimina una foto temporal no vinculada; nunca una evidencia del reporte."""
+    try:
+        resultado = _eliminar_adjunto_temporal(token)
+    except psycopg.OperationalError:
+        raise HTTPException(
+            status_code=503, detail="No se pudo conectar con PostgreSQL"
+        )
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500, detail="No se pudo eliminar la imagen"
+        )
+
+    if resultado == "no_encontrado":
+        raise HTTPException(status_code=404, detail="La imagen no existe")
+    if resultado == "vinculado":
+        raise HTTPException(
+            status_code=409,
+            detail="La imagen ya está vinculada a un reporte y no se puede eliminar",
+        )
+    if resultado == "no_permitido":
+        raise HTTPException(
+            status_code=409, detail="La imagen no se puede eliminar"
+        )
+    return {"ok": True}
+
+
 @app.post("/chat")
 async def chat(body: ChatRequest):
     """Extrae hechos, clasifica, pregunta lo justo y guarda si corresponde."""
@@ -3665,6 +4362,24 @@ async def chat(body: ChatRequest):
     if es_evento_mapa:
         previos["intencion"] = "confirmacion_mapa"
 
+    adjunto = None
+    adjunto_aviso = None
+    if body.adjunto:
+        try:
+            adjunto = await asyncio.to_thread(_cargar_adjunto, body.adjunto)
+        except psycopg.OperationalError:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "No se pudo conectar con PostgreSQL"},
+            )
+        except psycopg.Error:
+            adjunto = None
+        if adjunto and (
+            adjunto.get("reporte_id") is not None
+            or adjunto.get("estado") == "eliminada"
+        ):
+            adjunto = None
+
     def responder(
         respuesta: str,
         datos: dict,
@@ -3682,6 +4397,8 @@ async def chat(body: ChatRequest):
             "codigo_seguimiento": codigo_seguimiento,
             "reporte_guardado": reporte_guardado,
             "requiere_ubicacion": requiere_ubicacion,
+            "adjunto": _adjunto_publico(adjunto),
+            "adjunto_aviso": adjunto_aviso,
             "seconds": round(time.perf_counter() - start, 2),
         }
 
@@ -3856,6 +4573,22 @@ async def chat(body: ChatRequest):
         intentos["clasificacion"] = intentos.get("clasificacion", 0) + 1
         datos["intentos"] = intentos
 
+    if adjunto and _vision_contexto_suficiente(datos):
+        try:
+            adjunto = await _procesar_vision_adjunto(
+                adjunto, datos, texto_usuario
+            )
+        except VisionNoDisponible:
+            adjunto_aviso = (
+                "No se pudo analizar la foto. Puedes continuar sin ella o "
+                "intentarlo de nuevo más tarde."
+            )
+        except psycopg.Error:
+            adjunto_aviso = (
+                "No se pudo guardar el análisis de la foto. Puedes continuar "
+                "sin ella."
+            )
+
     base = base_urgencia(catalogo, datos["categoria"], datos["subcategoria"])
     datos["urgencia"] = evaluar_urgencia(
         base,
@@ -3873,10 +4606,23 @@ async def chat(body: ChatRequest):
             permitir_otros=True,
         )
         if subcategoria_id is not None:
+            token_adjunto = (
+                adjunto["token"]
+                if adjunto and adjunto.get("estado") == "aceptada"
+                else None
+            )
             try:
-                reporte_id, codigo_seguimiento = await asyncio.to_thread(
-                    guardar_reporte, datos, subcategoria_id
-                )
+                if token_adjunto:
+                    reporte_id, codigo_seguimiento = await asyncio.to_thread(
+                        guardar_reporte,
+                        datos,
+                        subcategoria_id,
+                        token_adjunto,
+                    )
+                else:
+                    reporte_id, codigo_seguimiento = await asyncio.to_thread(
+                        guardar_reporte, datos, subcategoria_id
+                    )
             except psycopg.OperationalError:
                 return JSONResponse(
                     status_code=503,
@@ -3888,6 +4634,13 @@ async def chat(body: ChatRequest):
                     content={"detail": "Error al guardar el reporte en PostgreSQL"},
                 )
             else:
+                if token_adjunto:
+                    try:
+                        adjunto = await asyncio.to_thread(
+                            _cargar_adjunto, token_adjunto
+                        )
+                    except psycopg.Error:
+                        pass
                 respuesta = mensaje_cierre(
                     reporte_id, datos, codigo_seguimiento
                 )

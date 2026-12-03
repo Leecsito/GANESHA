@@ -3,13 +3,13 @@
 **Tipo:** Aplicación web dividida en tres apps sobre PostgreSQL: chat ciudadano (`ganesha`), geogestor administrativo con dashboard (`admisha`) y portal público de transparencia (`viewesha`)  
 **Backend:** FastAPI (Python), código compartido en `comun/`  
 **Frontend:** HTML, CSS y JavaScript estático organizado por componentes (sin frameworks; Leaflet, Leaflet.markercluster, Leaflet.heat, Chart.js, html2canvas y jsPDF por CDN)  
-**Motor de IA:** Ollama con modelos locales y salida estructurada JSON  
-**Base de datos:** PostgreSQL (`ganesha`): `categorias`, `subcategorias`, `ciudadanos`, `funcionarios`, `reportes` e `historial_estados`  
+**Motor de IA:** Ollama con modelos locales y salida estructurada JSON (`qwen2.5:3b` para texto y `qwen3-vl:2b-instruct` para visión)  
+**Base de datos:** PostgreSQL (`ganesha`): `categorias`, `subcategorias`, `ciudadanos`, `funcionarios`, `reportes`, `historial_estados` y `reportes_adjuntos`  
 **Entorno de ejecución:** Python 3.10+ (Windows / Linux)  
 **Control de versiones:** Git / GitHub (`Leecsito/GANESHA`)
 
 > [!IMPORTANT]
-> **Estado del esquema:** la base `ganesha` está en el esquema nuevo (6 tablas) y el backend del chat fue migrado al flujo conversacional por fases: `ganesha/main.py` extrae hechos, clasifica con el catálogo, pregunta solo el contexto faltante, calcula la urgencia, redacta la descripción y exige cédula, nombre completo y punto exacto en el mapa o GPS. `ciudadanos.cedula` es `VARCHAR(10) NOT NULL UNIQUE`; las filas de prueba se regeneraron con cédulas sintéticas válidas. La tabla `personas` ya no existe. Las secciones 3-5 describen el flujo actual; la sección 6 documenta el esquema vigente, la sección 12 el panel administrativo (`admisha`) y la sección 13 el portal público (`viewesha`). El historial y los riesgos de la migración están en [AUDITORIA.md](AUDITORIA.md).
+> **Estado del esquema:** la base `ganesha` está en el esquema nuevo (7 tablas) y el backend del chat fue migrado al flujo conversacional por fases: `ganesha/main.py` extrae hechos, clasifica con el catálogo, pregunta solo el contexto faltante, calcula la urgencia, redacta la descripción y exige cédula, nombre completo y punto exacto en el mapa o GPS. La Fase 2 agrega una foto opcional por reporte: se valida con Pillow, se guarda como temporal, se analiza una sola vez con `qwen3-vl:2b-instruct` y solo se vincula si es pertinente y no contiene documentos de identidad. `ciudadanos.cedula` es `VARCHAR(10) NOT NULL UNIQUE`; las filas de prueba se regeneraron con cédulas sintéticas válidas. La tabla `personas` ya no existe. Las secciones 3-5 describen el flujo actual; la sección 6 documenta el esquema vigente, la sección 12 el panel administrativo (`admisha`) y la sección 13 el portal público (`viewesha`). El historial y los riesgos de la migración están en [AUDITORIA.md](AUDITORIA.md).
 >
 > **Limitación de cédula:** la cédula se valida localmente con el algoritmo módulo 10 (provincia 01-24, tercer dígito &lt; 6 y verificador), pero **no se verifica contra el Registro Civil ni contra ninguna base externa**. La unicidad se garantiza con el índice de PostgreSQL.
 >
@@ -29,12 +29,14 @@
 | **Cliente HTTP** | `httpx` (`AsyncClient`) | Comunicación asíncrona con la API de Ollama |
 | **Base de datos** | `psycopg[binary]` (psycopg 3) | Conexión e inserción parametrizada en PostgreSQL |
 | **Configuración** | `python-dotenv` | Carga de variables de entorno desde `.env` |
-| **Motor de IA** | Ollama (`/api/chat`) | Extracción de datos y generación de respuestas conversacionales |
-| **Modelo fijo del chat** | `qwen2.5:3b` | Único modelo usado por el frontend ciudadano; la API admite otro `model` si se invoca directamente |
+| **Motor de IA** | Ollama (`/api/chat`) | Extracción de datos, respuestas conversacionales y análisis de fotos |
+| **Modelo fijo del chat** | `qwen2.5:3b` | Único modelo usado por el frontend ciudadano para texto; la API admite otro `model` si se invoca directamente |
+| **Modelo de visión** | `qwen3-vl:2b-instruct` | Analiza una foto por reporte: relación con el problema, descripción, categoría sugerida y banderas de privacidad |
+| **Procesamiento de imagen** | `Pillow==12.3.0` | Valida, orienta, reduce a 1600 px, normaliza a JPEG y calcula SHA-256; compatible con Python 3.10-3.12 |
 | **Transcripción de voz** | `faster-whisper==1.2.1` + `CTranslate2==4.9.1` + `PyAV==16.1.0` | Transcripción local de notas de voz en CPU; el audio no se persiste |
-| **Carga multipart** | `python-multipart==0.0.20` | Recepción del archivo de audio en `POST /api/adjuntos/audio` |
-| **Frontend** | HTML5 + CSS3 + JavaScript vanilla + Leaflet + Font Awesome 7.3.1 + Chart.js + html2canvas/jsPDF (exportación del dashboard) | Chat ciudadano, login/geoportal/dashboard administrativo y portal público |
-| **Base de datos relacional** | PostgreSQL | Persistencia de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados |
+| **Carga multipart** | `python-multipart==0.0.20` | Recepción de audio (`POST /api/adjuntos/audio`) y foto (`POST /api/adjuntos/imagen`) |
+| **Frontend** | HTML5 + CSS3 + JavaScript vanilla + Leaflet + Font Awesome 7.3.1 + Chart.js + html2canvas/jsPDF (exportación del dashboard) | Chat ciudadano, cámara/archivo para la foto, login/geoportal/dashboard administrativo y portal público |
+| **Base de datos relacional** | PostgreSQL | Persistencia de categorías, subcategorías, ciudadanos, funcionarios, reportes, historial de estados y adjuntos de imagen |
 | **Control de versiones** | Git / GitHub | Repositorio `Leecsito/GANESHA` |
 
 > [!NOTE]
@@ -58,6 +60,7 @@ GANESHA/
 │   ├── __init__.py
 │   ├── main.py
 │   ├── ganesha.svg          # Isotipo oficial
+│   ├── adjuntos/            # Fotos JPEG normalizadas (IGNORADO en Git)
 │   └── web/                 # index.html, style.css, script.js
 │
 ├── admisha/                 # App 2: geogestor administrativo (puerto 8001)
@@ -92,13 +95,15 @@ GANESHA/
 │   ├── migracion_cedula.sql
 │   ├── migracion_codigo_seguimiento.sql
 │   ├── migracion_cuenta_ciudadano.sql
+│   ├── migracion_adjuntos.sql
 │   └── seed_test.sql
 │
-├── tests/                   # Pruebas unittest, audio y validación de 21 casos
+├── tests/                   # Pruebas unittest, audio, imagen y validación de 21 casos
 │   ├── test_flujo_chat.py
 │   ├── test_viewesha_privacidad.py
 │   ├── test_cuenta.py
 │   ├── test_audio.py
+│   ├── test_imagenes.py
 │   └── validar_21_casos.py
 │
 ├── DOCUMENTACION.md
@@ -113,8 +118,9 @@ GANESHA/
 | Archivo | Rol | Se versiona |
 |---------|-----|-------------|
 | `comun/db.py` | Carga de `.env`, `DB_CONFIG` y `conectar()` compartidos | Sí |
-| `ganesha/main.py` | Backend del chat y servidor de `ganesha/web/` | Sí |
-| `admisha/admin.py` | Login, API de gestión, dashboard y WebSocket | Sí |
+| `ganesha/main.py` | Backend del chat, audio, foto/visión y servidor de `ganesha/web/` | Sí |
+| `ganesha/adjuntos/` | Fotos JPEG normalizadas y temporales; nunca se versionan | No |
+| `admisha/admin.py` | Login, API de gestión, dashboard, evidencia fotográfica y WebSocket | Sí |
 | `viewesha/viewesha.py` | Backend de solo lectura del portal público | Sí |
 | `ganesha/web/` | Componente del chat ciudadano | Sí |
 | `admisha/web/` | Login, geoportal, dashboard, gestión y ciudadanos | Sí |
@@ -153,20 +159,21 @@ GANESHA/
 │  5. Llama a Ollama con salida estructurada (`format`)              │
 │  6. Valida el punto del mapa, categoría, riesgo y urgencia          │
 │  7. Detecta repeticiones y pide una segunda respuesta si aplica    │
-│  8. Si los datos obligatorios están completos → INSERT             │
-│     ciudadano + reporte en una transacción                         │
+│  8. Analiza la foto adjunta una sola vez y decide aceptarla        │
+│  9. Si los datos obligatorios están completos → INSERT             │
+│     ciudadano + reporte + vínculo de foto en una transacción       │
 └───────────────┬────────────────────────────────┬───────────────────┘
                 │ POST /api/chat                 │ INSERT INTO ciudadanos
                 ▼                                │ INSERT INTO reportes
 ┌──────────────────────────────┐     ┌──────────────────────────────┐
 │      Ollama (local)          │     │        PostgreSQL            │
 │  http://127.0.0.1:11434      │     │  DB: ganesha                 │
-│  Modelo: qwen2.5:3b (def.)   │     │  6 tablas del esquema        │
+│  qwen2.5:3b + qwen3-vl:2b    │     │  7 tablas del esquema        │
 └──────────────────────────────┘     └──────────────────────────────┘
 ```
 
 > [!NOTE]
-> El backend ya está migrado al esquema vigente: no existe ninguna referencia a la tabla `personas`. El reporte se guarda en `reportes` y el ciudadano en `ciudadanos`; `funcionario_id` queda en `NULL` hasta que un funcionario lo atienda.
+> El backend ya está migrado al esquema vigente: no existe ninguna referencia a la tabla `personas`. El reporte se guarda en `reportes` y el ciudadano en `ciudadanos`; `funcionario_id` queda en `NULL` hasta que un funcionario lo atienda. La foto sigue un ciclo aparte: `POST /api/adjuntos/imagen` la guarda como temporal, `POST /chat` la analiza con visión local y, si se acepta, se vincula al reporte en la misma transacción del alta.
 
 ### B. Flujo de una Petición (`POST /chat`)
 
@@ -179,9 +186,10 @@ GANESHA/
 7. **Combinación y pendientes:** `combinar_estado()` mezcla la extracción con el estado y las respuestas directas a la pregunta pendiente. `actualizar_pendientes()` incrementa intentos; tras dos “no sé” en contexto registra `no precisado` (y `no_determinado` para riesgo) con criterio conservador.
 8. **Clasificación:** `decidir_clasificacion()` usa la propuesta del modelo y el clasificador local (`clasificar_local()`), con sinónimos y negaciones. Nunca pregunta categoría o subcategoría. “Otros” requiere confirmación explícita.
 9. **Urgencia y descripción:** `evaluar_urgencia()` calcula solo en backend: base de la subcategoría; peligro inmediato = alta; personas vulnerables, varios afectados o bloqueo = al menos media; la base nunca se rebaja. `redactar_descripcion()` compone la descripción en tercera persona con fecha absoluta, hechos fusionados y contexto.
-10. **Preguntas:** `siguiente_pregunta()` devuelve una sola pregunta por turno, en orden natural, sin términos técnicos y sin repetir campos ya resueltos. `generar_respuesta_natural()` solo reformula esa pregunta; si la respuesta no cumple las validaciones, se usa la frase determinista.
-11. **Guardado:** `puede_guardar()` exige cédula válida, nombre completo, ubicación, punto en Riobamba, hechos, contexto (o “no precisado”), subcategoría válida, urgencia y descripción útil. `guardar_reporte()` reutiliza el ciudadano por cédula o lo crea, y crea el reporte en una transacción. El reporte nace con `estado = 'pendiente'` y `funcionario_id = NULL`.
-12. **Respuesta:** se devuelve `respuesta`, `datos`, `guardado`, `reporte_id`, `codigo_seguimiento`, `reporte_guardado`, `requiere_ubicacion` y `seconds`. Tras guardar, `datos` vuelve al estado vacío. El cierre no promete notificaciones inexistentes e indica guardar el código público para consultar el reporte en `viewesha`.
+10. **Foto opcional:** si el cuerpo incluye `adjunto` (token temporal), `_procesar_vision_adjunto()` reutiliza el resultado guardado o llama una sola vez a `qwen3-vl:2b-instruct` con la categoría, subcategoría y hechos. `_evaluar_resultado_vision()` rechaza siempre documentos de identidad, contenido inapropiado e imágenes no relacionadas. La descripción de la IA se guarda solo en `reportes_adjuntos.descripcion_ia`.
+11. **Preguntas:** `siguiente_pregunta()` devuelve una sola pregunta por turno, en orden natural, sin términos técnicos y sin repetir campos ya resueltos. `generar_respuesta_natural()` solo reformula esa pregunta; si la respuesta no cumple las validaciones, se usa la frase determinista.
+12. **Guardado:** `puede_guardar()` exige cédula válida, nombre completo, ubicación, punto en Riobamba, hechos, contexto (o “no precisado”), subcategoría válida, urgencia y descripción útil. `guardar_reporte()` reutiliza el ciudadano por cédula o lo crea, crea el reporte y vincula la foto aceptada en una transacción. El reporte nace con `estado = 'pendiente'` y `funcionario_id = NULL`.
+13. **Respuesta:** se devuelve `respuesta`, `datos`, `guardado`, `reporte_id`, `codigo_seguimiento`, `reporte_guardado`, `requiere_ubicacion`, `adjunto`, `adjunto_aviso` y `seconds`. `adjunto` solo expone token, estado, si fue analizada y el motivo de rechazo; nunca la descripción de la IA. Tras guardar, `datos` vuelve al estado vacío. El cierre no promete notificaciones inexistentes e indica guardar el código público para consultar el reporte en `viewesha`.
 
 ### C. Máquina de Estados Lógica
 
@@ -224,6 +232,14 @@ Entrada
 | `AUDIO_MAX_BYTES` / `AUDIO_MIN_SEGUNDOS` / `AUDIO_MAX_SEGUNDOS` | `10 MB` / `1` / `60` | Límites del audio |
 | `AUDIO_RATE_LIMITE` / `AUDIO_RATE_VENTANA` | `10` / `3600` | Rate limit por IP en memoria |
 | `AUDIO_TEMP_PREFIX` | `ganesha-audio-` | Prefijo del temporal que se elimina siempre |
+| `ADJUNTOS_DIR` | `BASE_DIR / "adjuntos"` | Carpeta local de fotos normalizadas; ignorada por Git |
+| `VISION_MODELO` / `VISION_TIMEOUT` | `qwen3-vl:2b-instruct` / `90` | Modelo y timeout del análisis de imagen |
+| `VISION_SEMAFORO` | `asyncio.Semaphore(1)` | Semáforo separado del audio; el texto de `/chat` no usa semáforo |
+| `IMAGEN_MAX_BYTES` / `IMAGEN_MAX_PIXELES` | `10 MB` / `20 000 000` | Límites de subida y decodificación |
+| `IMAGEN_MAX_LADO` / `IMAGEN_CALIDAD` | `1600` / `85` | Reducción y calidad JPEG de la copia almacenada |
+| `IMAGEN_RATE_LIMITE` / `IMAGEN_RATE_VENTANA` | `10` / `3600` | Rate limit de fotos por IP en memoria |
+| `ADJUNTOS_TTL_HORAS` | `24` | Vigencia de una foto temporal antes de eliminarse |
+| `GANESHA_CLEANUP_ADJUNTOS` | `1` (se puede desactivar con `0`) | Limpieza oportunista de temporales vencidos; en pruebas se usa `0` |
 | `DB_CONFIG` | En `comun/db.py` | Configuración compartida de PostgreSQL; password desde `.env` |
 | `ALFABETO_CODIGO` | `ABCDEFGHJKMNPQRSTUVWXYZ23456789` | Alfabeto sin 0/O ni 1/I/L para el código de seguimiento |
 | `LARGO_CODIGO` | `10` | Diez caracteres públicos, separados como `XXXXX-XXXXX` |
@@ -239,7 +255,8 @@ Entrada
 |--------|--------|-----|
 | `Message` | `role: str`, `content: str` | Mensajes del historial enviados por el frontend |
 | `Datos` | `cedula`, `nombre`, `telefono`, `correo`, `categoria`, `subcategoria`, `ubicacion`, `afectados`, `desde_cuando`, `grupos_vulnerables`, `bloqueo`, `solicitud`, `riesgo`, `urgencia`, `descripcion`, `latitud`, `longitud`, `hechos`, `pregunta_pendiente`, `campos_preguntados`, `intentos`, `intencion`, `emergencia`, `fuera_de_alcance`, `multiples_problemas`, `otros_confirmado`, `alerta_seguridad`, `confirmado`, `confianza_clasificacion`, `requiere_aclaracion`, `estado_flujo` | Estado acumulado; la IA extrae hechos/contexto y el backend calcula urgencia, clasificación y compuertas |
-| `ChatRequest` | `model` (default `qwen2.5:3b`), `messages: list[Message]`, `datos: Datos`, `evento: str \| None` | Cuerpo de `POST /chat`; `evento="ubicacion_confirmada"` marca la confirmación del mapa |
+| `ChatRequest` | `model` (default `qwen2.5:3b`), `messages: list[Message]`, `datos: Datos`, `evento: str \| None`, `adjunto: str \| None` | Cuerpo de `POST /chat`; `evento="ubicacion_confirmada"` marca la confirmación del mapa y `adjunto` es el token temporal de la foto |
+| `VisionResultado` | `descripcion`, `relacionada`, `probabilidad_relacion`, `categoria_sugerida`, `subcategoria_sugerida`, `motivo`, `contiene_rostros`, `contiene_placas`, `contiene_documento`, `contenido_inapropiado` | Salida validada de `qwen3-vl:2b-instruct`; no se expone en el chat ni en `reportes.descripcion` |
 
 #### Funciones auxiliares
 
@@ -264,6 +281,15 @@ Entrada
 | `_cargar_modelo_whisper()` | Carga perezosa y única de `faster-whisper small`; si falla, el texto sigue funcionando |
 | `_transcribir_audio(data)` | Transcribe en español y elimina el temporal en `finally` |
 | `_permitir_audio(ip)` | Rate limit de 10 audios por IP cada hora |
+| `_permitir_imagen(ip)` | Rate limit de 10 fotos por IP cada hora |
+| `_preparar_imagen(data)` | Valida formato y píxeles con Pillow, corrige EXIF, reduce a 1600 px, convierte a JPEG y calcula SHA-256 |
+| `_ruta_adjunto(nombre)` / `_guardar_archivo_adjunto()` / `_borrar_archivo_adjunto()` | Resuelven, escriben y eliminan archivos dentro de `ganesha/adjuntos/` sin aceptar rutas externas |
+| `_insertar_adjunto()` / `_cargar_adjunto()` / `_actualizar_analisis_adjunto()` | Registran el temporal, leen sus metadatos y guardan el análisis una sola vez |
+| `_evaluar_resultado_vision(resultado)` | Rechaza siempre documentos de identidad, contenido inapropiado e imágenes no relacionadas |
+| `_analizar_imagen_vision(ruta, contexto)` | Llama a `qwen3-vl:2b-instruct` con JSON estructurado y valida la respuesta |
+| `_procesar_vision_adjunto(adjunto, datos, texto)` | Reutiliza el resultado guardado o analiza una sola vez; no modifica `Datos` ni la descripción del reporte |
+| `_eliminar_adjunto_temporal(token)` / `_limpiar_adjuntos_expirados()` | Eliminan solo fotos temporales no vinculadas; respetan `GANESHA_CLEANUP_ADJUNTOS` |
+| `_adjunto_publico(adjunto)` | Devuelve solo token, estado, `analizada` y motivo de rechazo; nunca `descripcion_ia` |
 | `coordenada(valor, limite)` | Convierte latitud/longitud a número y valida su rango |
 | `datos_vacios()` | Devuelve el estado inicial con listas, diccionarios y banderas |
 | `cargar_catalogo()` | Consulta categorías/subcategorías y genera texto, nombres y `urgencia_base` |
@@ -281,7 +307,7 @@ Entrada
 | `descripcion_util()` | Rechaza no-respuestas, preguntas y textos demasiado cortos |
 | `mensajes_persona_actual(messages)` | Descarta la conversación anterior al último `"Reporte registrado"` |
 | `generar_codigo_seguimiento()` | Genera `XXXXX-XXXXX` con `secrets` y el alfabeto sin caracteres ambiguos |
-| `guardar_reporte(datos, subcategoria_id)` | Reutiliza/crea ciudadano e inserta reporte con `codigo_seguimiento`; reintenta si choca el índice único |
+| `guardar_reporte(datos, subcategoria_id, adjunto_token=None)` | Reutiliza/crea ciudadano, inserta reporte con `codigo_seguimiento` y vincula la foto aceptada en la misma transacción; reintenta si choca el índice único |
 | `generar_respuesta_natural(..., pregunta, campo)` | Reformula una sola pregunta; valida términos, repetición, longitud y foco |
 
 #### Endpoints
@@ -293,6 +319,8 @@ Entrada
 | `GET` | `/style.css`, `/script.js` | Archivos del frontend ciudadano | CSS / JS |
 | `POST` | `/chat` | Carga catálogo, detecta emergencia/alcance, extrae hechos, pregunta una cosa por turno y guarda si está listo; devuelve el código de seguimiento | JSON |
 | `POST` | `/api/adjuntos/audio` | Recibe una nota de voz multipart, la transcribe localmente y devuelve el texto; el audio no se persiste | JSON |
+| `POST` | `/api/adjuntos/imagen` | Recibe una foto multipart, la normaliza y la guarda como temporal; devuelve `token`, dimensiones y tiempo | JSON |
+| `DELETE` | `/api/adjuntos/imagen/{token}` | Elimina solo una foto temporal no vinculada; responde `409` si ya pertenece a un reporte | JSON |
 | `GET` | `/docs` | Swagger UI automática de FastAPI | HTML |
 | `GET` | `/redoc` | ReDoc automática de FastAPI | HTML |
 
@@ -313,6 +341,7 @@ Entrada
     { "role": "user", "content": "Hay un bache en la Av. Daniel León Borja. Me llamo Ana Pérez y mi cédula es 0100000090." }
   ],
   "evento": null,
+  "adjunto": null,
   "datos": {
     "cedula": null,
     "nombre": null,
@@ -355,6 +384,7 @@ Entrada
 | `messages` | ARRAY | Sí | Historial de la conversación (`role` + `content`) |
 | `datos` | OBJECT | No | Estado acumulado; el frontend lo devuelve tal como lo recibió |
 | `evento` | TEXT | No | `"ubicacion_confirmada"` cuando el ciudadano confirma el mapa; evita que la confirmación se trate como relato |
+| `adjunto` | TEXT | No | Token temporal devuelto por `POST /api/adjuntos/imagen`; la foto se analiza como máximo una vez y solo se vincula si es aceptada |
 
 Los campos de `datos` son:
 
@@ -413,6 +443,13 @@ Los campos de `datos` son:
     "descripcion": "Bache en la calzada..."
   },
   "requiere_ubicacion": false,
+  "adjunto": {
+    "token": "V1a2b3...",
+    "estado": "vinculada",
+    "analizada": true,
+    "motivo": null
+  },
+  "adjunto_aviso": null,
   "seconds": 18.01
 }
 ```
@@ -426,6 +463,8 @@ Los campos de `datos` son:
 | `codigo_seguimiento` | TEXT \| NULL | Código público `XXXXX-XXXXX` para consultar en `viewesha`; `null` si aún no se guardó |
 | `reporte_guardado` | OBJECT \| NULL | Snapshot final del reporte (datos del ciudadano, clasificación, descripción, urgencia y ubicación); solo se envía al guardar y alimenta la vista previa del chat |
 | `requiere_ubicacion` | BOOLEAN | `true` si falta el punto y la pregunta pendiente es ubicación/mapa; el frontend muestra la tarjeta |
+| `adjunto` | OBJECT \| NULL | Estado mínimo de la foto: `token`, `estado` (`temporal`, `aceptada`, `rechazada`, `vinculada`), `analizada` y `motivo`; nunca incluye la descripción de la IA |
+| `adjunto_aviso` | TEXT \| NULL | Aviso amable si la visión no estaba disponible o no se pudo guardar el análisis; el reporte puede continuar sin foto |
 | `seconds` | REAL | Tiempo total del endpoint (IA + base de datos) |
 
 ### C. Errores
@@ -485,12 +524,45 @@ El token es aleatorio, se guarda en memoria del proceso y dura 8 horas con renov
 
 El audio se procesa en un temporal que se elimina en `finally`; **nunca se guarda en PostgreSQL ni se sirve como archivo**. La transcripción se devuelve al frontend para que el ciudadano la edite y la envíe como texto normal. El endpoint usa `asyncio.Semaphore(1)` y `run_in_executor` para no bloquear el servidor.
 
+### F. API de imagen y visión
+
+`POST /api/adjuntos/imagen` recibe `multipart/form-data` con el campo `file`. Acepta **JPEG, PNG y WebP** por contenido, hasta **10 MB** y **20 megapíxeles**. Pillow corrige la orientación EXIF, reduce el lado mayor a **1600 px**, convierte a JPEG calidad **85**, elimina metadatos y calcula SHA-256. El archivo se guarda en `ganesha/adjuntos/` con un token aleatorio; la base solo conserva el nombre relativo y los metadatos.
+
+```json
+{
+  "token": "V1a2b3c4d5e6f7g8h9i0j",
+  "mime": "image/jpeg",
+  "ancho": 1600,
+  "alto": 1200,
+  "tamano_bytes": 248310,
+  "seconds": 0.41
+}
+```
+
+| Código | Condición | `detail` |
+|--------|-----------|----------|
+| `200` | Foto normalizada y registrada como temporal | Token y metadatos |
+| `413` | Supera 10 MB | `La imagen supera el límite de 10 MB.` |
+| `415` | Formato no admitido | `Formato de imagen no admitido. Usa JPEG, PNG o WebP.` |
+| `422` | Supera 20 megapíxeles | `La imagen supera el límite de 20 megapíxeles.` |
+| `429` | Más de 10 fotos por IP en una hora | `Límite de fotos alcanzado...` |
+| `503` | Pillow o PostgreSQL no disponibles | Mensaje correspondiente |
+
+`DELETE /api/adjuntos/imagen/{token}` solo elimina fotos **temporales y no vinculadas**. Si el token ya pertenece a un reporte responde `409`; si no existe, `404`. La eliminación marca `estado = 'eliminada'`, borra el archivo y nunca toca una evidencia vinculada.
+
+El análisis de visión ocurre dentro de `POST /chat`, no al subir la foto. Cuando ya hay subcategoría y hechos, `_procesar_vision_adjunto()` llama a `qwen3-vl:2b-instruct` con `format` JSON y guarda en `reportes_adjuntos`:
+
+- `descripcion_ia`, `probabilidad_relacion`, `categoria_sugerida` y `subcategoria_sugerida`;
+- `contiene_rostros`, `contiene_placas`, `contiene_documento` y `contenido_inapropiado`.
+
+Reglas de aceptación: **documento de identidad siempre se rechaza**; también contenido inapropiado e imágenes no relacionadas. La probabilidad se informa pero no decide sola porque no está calibrada. Si el análisis falla, el chat sigue sin foto y avisa; la foto temporal se limpia a las 24 horas. La descripción de la IA **no se copia** a `reportes.descripcion`, no viaja en `Datos` y solo se muestra en el detalle de `admisha`. Un reporte tiene como máximo una foto vinculada (índice único parcial).
+
 ---
 
 ## 6. Esquema de Datos
 
 > [!WARNING]
-> **Esquema vigente en PostgreSQL** (base `ganesha`). La tabla `personas` fue reemplazada por el modelo de categorías, subcategorías, ciudadanos, funcionarios, reportes e historial de estados. El backend del chat ya inserta en `ciudadanos` y `reportes`; el panel administrativo consulta este mismo esquema.
+> **Esquema vigente en PostgreSQL** (base `ganesha`). La tabla `personas` fue reemplazada por el modelo de categorías, subcategorías, ciudadanos, funcionarios, reportes, historial de estados y adjuntos de imagen. El backend del chat ya inserta en `ciudadanos`, `reportes` y `reportes_adjuntos`; el panel administrativo consulta este mismo esquema.
 
 ### 6.1 Relaciones
 
@@ -501,6 +573,7 @@ ciudadanos (1) ──< reportes (N)
 funcionarios (1) ──< reportes (N)          # funcionario_id opcional
 reportes (1) ──< historial_estados (N)
 funcionarios (1) ──< historial_estados (N)
+reportes (1) ──< reportes_adjuntos (0..1)
 ```
 
 | Relación | Cardinalidad | Detalle |
@@ -511,6 +584,7 @@ funcionarios (1) ──< historial_estados (N)
 | `funcionarios` → `reportes` | 1:N | `reportes.funcionario_id` puede ser `NULL` (reporte sin asignar) |
 | `reportes` → `historial_estados` | 1:N | Cada cambio de estado pertenece a un reporte |
 | `funcionarios` → `historial_estados` | 1:N | El funcionario que realizó el cambio es obligatorio |
+| `reportes` → `reportes_adjuntos` | 1:0..1 | Un reporte puede tener una sola foto vinculada; el índice único parcial lo garantiza |
 
 ### 6.2 Tablas
 
@@ -586,6 +660,27 @@ funcionarios (1) ──< historial_estados (N)
 | `estado_nuevo` | `VARCHAR(15)` | NOT NULL | Estado nuevo (sin CHECK en el esquema actual) |
 | `cambiado_en` | `TIMESTAMP` | NOT NULL, DEFAULT `NOW()` | Fecha del cambio |
 
+#### `reportes_adjuntos`
+
+| Campo | Tipo | Restricción | Descripción |
+|-------|------|-------------|-------------|
+| `id` | `BIGSERIAL` | PK, NOT NULL | Identificador interno del adjunto |
+| `token` | `VARCHAR(64)` | NOT NULL, UNIQUE | Token aleatorio que usa el chat; nunca es el `id` |
+| `reporte_id` | `INTEGER` | NULL, FK → `reportes(id)` ON DELETE CASCADE | Reporte vinculado; `NULL` mientras es temporal |
+| `estado` | `VARCHAR(15)` | NOT NULL, DEFAULT `'temporal'`, CHECK `temporal`, `aceptada`, `rechazada`, `vinculada`, `eliminada` | Ciclo de vida de la foto |
+| `ruta` | `TEXT` | NULL | Nombre relativo dentro de `ganesha/adjuntos/`; se vacía al eliminar o rechazar |
+| `mime` | `VARCHAR(40)` | NOT NULL | MIME de la copia almacenada (`image/jpeg`) |
+| `tamano_bytes` | `BIGINT` | NOT NULL | Tamaño de la copia normalizada |
+| `ancho` / `alto` | `INTEGER` | NOT NULL | Dimensiones de la copia normalizada |
+| `hash_sha256` | `CHAR(64)` | NOT NULL | Huella de la copia almacenada |
+| `descripcion_ia` | `TEXT` | NULL | Descripción generada por visión; **solo se muestra en admisha** |
+| `probabilidad_relacion` | `NUMERIC(3,2)` | NULL, CHECK 0–1 | Probabilidad estimada de relación; no decide sola |
+| `categoria_sugerida` / `subcategoria_sugerida` | `VARCHAR(50)` / `VARCHAR(60)` | NULL | Sugerencias del modelo para revisión administrativa |
+| `contiene_rostros` / `contiene_placas` / `contiene_documento` | `BOOLEAN` | NOT NULL, DEFAULT `FALSE` | Banderas de privacidad; documento implica rechazo |
+| `motivo_rechazo` | `TEXT` | NULL | Motivo controlado del rechazo |
+| `creado_en` | `TIMESTAMP` | NOT NULL, DEFAULT `NOW()` | Fecha de subida |
+| `expira_en` | `TIMESTAMP` | NULL | Vencimiento de la foto temporal; `NULL` al vincular |
+
 ### 6.3 DDL de referencia
 
 ```sql
@@ -648,6 +743,42 @@ CREATE TABLE historial_estados (
     estado_nuevo    VARCHAR(15) NOT NULL,
     cambiado_en     TIMESTAMP NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE reportes_adjuntos (
+    id                    BIGSERIAL PRIMARY KEY,
+    token                 VARCHAR(64) NOT NULL UNIQUE,
+    reporte_id            INTEGER REFERENCES reportes(id) ON DELETE CASCADE,
+    estado                VARCHAR(15) NOT NULL DEFAULT 'temporal'
+                          CHECK (estado IN ('temporal','aceptada','rechazada',
+                                            'vinculada','eliminada')),
+    ruta                  TEXT,
+    mime                  VARCHAR(40) NOT NULL,
+    tamano_bytes          BIGINT NOT NULL,
+    ancho                 INTEGER NOT NULL,
+    alto                  INTEGER NOT NULL,
+    hash_sha256           CHAR(64) NOT NULL,
+    descripcion_ia        TEXT,
+    probabilidad_relacion NUMERIC(3,2)
+                          CHECK (probabilidad_relacion IS NULL
+                                 OR (probabilidad_relacion >= 0
+                                     AND probabilidad_relacion <= 1)),
+    categoria_sugerida    VARCHAR(50),
+    subcategoria_sugerida VARCHAR(60),
+    contiene_rostros      BOOLEAN NOT NULL DEFAULT FALSE,
+    contiene_placas       BOOLEAN NOT NULL DEFAULT FALSE,
+    contiene_documento    BOOLEAN NOT NULL DEFAULT FALSE,
+    motivo_rechazo        TEXT,
+    creado_en             TIMESTAMP NOT NULL DEFAULT NOW(),
+    expira_en             TIMESTAMP
+);
+
+CREATE UNIQUE INDEX idx_adjuntos_reporte_unico
+    ON reportes_adjuntos(reporte_id)
+    WHERE reporte_id IS NOT NULL;
+
+CREATE INDEX idx_adjuntos_pendientes
+    ON reportes_adjuntos(expira_en)
+    WHERE reporte_id IS NULL;
 ```
 
 La migración aplicada carga las categorías y subcategorías de referencia (10 y 55 filas respectivamente):
@@ -682,6 +813,10 @@ La distribución de `urgencia_base` quedó en **15 altas, 24 medias y 16 bajas**
 - `ciudadanos.cedula` es única y obligatoria. La migración de dos etapas está en `db/migracion_cedula.sql`; la validación módulo 10 es local y **no consulta el Registro Civil**.
 - Las cédulas de `db/seed_test.sql` son sintéticas y válidas para pruebas; se regeneraron al aplicar la migración. El seed también asigna códigos `codigo_seguimiento` fijos y únicos a los 15 reportes de ejemplo.
 - `personas` ya no existe. El backend del chat ya inserta en `ciudadanos` y `reportes`; `funcionario_id` queda en `NULL` hasta que un funcionario atienda el reporte.
+- `reportes_adjuntos` guarda como máximo una foto vinculada por reporte mediante el índice único parcial `idx_adjuntos_reporte_unico`. Las fotos temporales no tienen `reporte_id` y vencen a las 24 horas.
+- `reportes_adjuntos.ruta` es un nombre relativo, no una URL ni una ruta absoluta. El archivo vive en `ganesha/adjuntos/`, está ignorado por Git y solo lo sirve `admisha` a funcionarios autenticados.
+- `reportes_adjuntos.descripcion_ia` es la única copia de la descripción generada por visión. No se escribe en `reportes.descripcion`, no se incluye en `Datos` ni en la respuesta pública del chat.
+- Los documentos de identidad se rechazan siempre (`contiene_documento = TRUE`), se marca `estado = 'rechazada'`, se guarda un motivo controlado y se borra el archivo. Las fotos vinculadas no se pueden eliminar desde `DELETE /api/adjuntos/imagen/{token}`.
 
 ---
 
@@ -713,6 +848,11 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | `audioCancelado` | BOOLEAN | Indica que la grabación se descartó |
 | `audioTranscribiendo` | BOOLEAN | Bloquea el micrófono y el envío mientras se transcribe |
 | `audioMime` | TEXT | Formato elegido con `MediaRecorder.isTypeSupported` |
+| `fotoToken` | TEXT \| NULL | Token temporal de la foto; se envía como `adjunto` en cada turno hasta guardar o quitar |
+| `fotoSubiendo` | BOOLEAN | Bloquea el envío mientras se sube y normaliza la foto |
+| `fotoVinculada` | BOOLEAN | Indica que la foto ya quedó asociada al reporte |
+| `fotoStream` | MEDIASTREAM \| NULL | Flujo de la cámara del diálogo; se detiene al cerrar o cancelar |
+| `fotoObjectUrl` | TEXT \| NULL | URL local de la miniatura; se revoca al quitar o reiniciar |
 
 `datosVacios()` devuelve el estado inicial:
 
@@ -736,7 +876,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 
 1. **Saludo inicial:** invita a describir el problema con palabras; no pide categoría, urgencia ni nombre de entrada.
 2. **Envío:** al enviar, se añade el mensaje del usuario a `history`, se pinta su burbuja y aparece `"Pensando..."`.
-3. **Petición:** `fetch("/chat")` envía `{ model, messages, datos, evento }`. `evento="ubicacion_confirmada"` se usa al confirmar el mapa.
+3. **Petición:** `fetch("/chat")` envía `{ model, messages, datos, evento, adjunto }`. `evento="ubicacion_confirmada"` se usa al confirmar el mapa y `adjunto` lleva el token temporal de la foto si existe.
 4. **Éxito:** actualiza `datos`, reemplaza la burbuja temporal por la respuesta y muestra `modelo · N s`. Actualiza la barra de progreso y la vista previa. Si `requiere_ubicacion` es `true`, inserta la tarjeta de ubicación. Si `guardado` es `true`, muestra `✓ Reporte #N registrado`, retira la tarjeta, inserta una tarjeta visible con el `codigo_seguimiento`, guarda el resumen en el historial lateral, muestra el reporte completo en la vista previa y despliega automáticamente los paneles laterales (historial y vista previa) para que el ciudadano descubra la función.
 5. **Error:** elimina las burbujas temporales, revierte `history`, devuelve el texto al input y muestra una burbuja roja.
 6. **Nuevo reporte:** reinicia `history`, `datos`, mensajes, aviso y mapa sin borrar el historial de reportes.
@@ -755,6 +895,12 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 19. **Grabación:** usa `getUserMedia` + `MediaRecorder` con el primer formato soportado entre WebM/Opus, OGG/Opus y MP4. Muestra “Grabando…”, punto rojo y contador `00:12 / 01:00`; se detiene sola a los 60 s y ofrece **Detener** y **Cancelar**.
 20. **Transcripción:** al detener, envía el Blob a `POST /api/adjuntos/audio` con `AbortController` de 60 s, muestra “Transcribiendo…”, coloca el texto al final del input y le da foco. **Nunca se envía automáticamente**; si el input tenía texto, lo conserva y agrega la transcripción.
 21. **Errores de audio:** permiso denegado, micrófono inexistente, formato no soportado, falta de voz, límite de 10 audios/hora, servicio no disponible o timeout se muestran como aviso amable. `Nuevo reporte` cancela la grabación y libera el micrófono.
+22. **Foto:** el botón de cámara abre un diálogo con vista en vivo (`getUserMedia`, cámara trasera si existe), opción **Elegir archivo** y texto de privacidad. Si la cámara falla, el archivo sigue disponible.
+23. **Subida:** la captura se dibuja en un canvas, se reduce a 1600 px y se envía a `POST /api/adjuntos/imagen` con `AbortController` de 60 s. Mientras sube, se muestra la miniatura y se bloquea el envío.
+24. **Estado de la foto:** el chat devuelve `adjunto` con estado `temporal`, `aceptada`, `rechazada` o `vinculada`; el frontend solo muestra ese estado y el motivo de rechazo. Nunca muestra la descripción de la IA. Si se rechaza, se borra el token y el ciudadano puede seguir sin foto.
+25. **Reemplazo y limpieza:** al elegir otra foto se elimina el temporal anterior con `DELETE /api/adjuntos/imagen/{token}`. `Quitar foto` hace lo mismo; una foto ya vinculada no se borra. `Nuevo reporte` limpia la foto y el servidor elimina el temporal.
+26. **Privacidad de la foto:** el diálogo advierte que no se incluyan documentos de identidad, placas legibles, rostros ni datos de terceros. El backend rechaza siempre documentos de identidad y contenido inapropiado.
+27. **Errores de foto:** formato, tamaño, límite por IP, cámara denegada, timeout o visión no disponible se muestran como aviso; el reporte puede completarse sin foto.
 
 ### C. Detalles de interfaz
 
@@ -779,11 +925,15 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | Botón 🎙️ | Graba una nota de voz; `aria-label`, `aria-pressed` y deshabilitado si falta HTTPS/soporte o si el chat está ocupado |
 | Estado de audio | Punto rojo, contador `00:00 / 01:00`, “Grabando…”, “Transcribiendo…”, Detener y Cancelar |
 | Consentimiento de audio | Modal con el texto aprobado, casilla “He leído y acepto” y botones “Acepto y grabar” / “Cancelar” |
+| Botón de cámara | Abre el diálogo de foto; `aria-label`, título y deshabilitado si el chat está ocupado o el reporte ya se guardó |
+| Diálogo de foto | Video en vivo, `Tomar foto`, `Elegir archivo`, `Cancelar`, texto de privacidad y estado de cámara con `aria-live` |
+| Miniatura de foto | Barra sobre el composer con imagen local, estado (“Foto lista”, “Foto aceptada”, “Foto no utilizada”) y botón para quitar |
+| Evidencia en vista previa | Si la foto quedó vinculada, la vista previa muestra la miniatura con el rótulo “Foto adjunta”; no muestra la descripción de la IA |
 | Iconos | Font Awesome 7.3.1 desde cdnjs; sin emojis; todo botón de solo icono lleva `aria-label` |
 | Accesibilidad | `aria-live="polite"` en mensajes, avisos y estado de audio; `aria-label` en la barra de progreso, paneles y micrófono |
 
 > [!NOTE]
-> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial de mensajes y los datos en curso. Sin sesión, el historial lateral solo conserva un resumen no sensible de los reportes generados (código, categoría, subcategoría, urgencia y fecha). Con sesión, los reportes se consultan desde PostgreSQL con el token de cuenta. La persistencia real está en PostgreSQL: `ciudadanos` y `reportes`. El geoportal y el dashboard del puerto 8001 y el portal público del puerto 8002 consultan las mismas tablas. La aceptación del consentimiento de audio se guarda en `sessionStorage` (`ganesha_audio_consent_v1`) y se pierde al cerrar la pestaña; el audio nunca se persiste.
+> La conversación **no se persiste** en el navegador: al recargar la página se pierde el historial de mensajes y los datos en curso. Sin sesión, el historial lateral solo conserva un resumen no sensible de los reportes generados (código, categoría, subcategoría, urgencia y fecha). Con sesión, los reportes se consultan desde PostgreSQL con el token de cuenta. La persistencia real está en PostgreSQL: `ciudadanos` y `reportes`. El geoportal y el dashboard del puerto 8001 y el portal público del puerto 8002 consultan las mismas tablas. La aceptación del consentimiento de audio se guarda en `sessionStorage` (`ganesha_audio_consent_v1`) y se pierde al cerrar la pestaña; el audio nunca se persiste. La foto sí se guarda en `ganesha/adjuntos/` mientras el reporte está en curso o queda vinculado; los temporales vencen a las 24 horas y los rechazados se borran de inmediato.
 
 ---
 
@@ -808,6 +958,10 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 17. **Privacidad pública:** `viewesha` solo lee y nunca devuelve cédula, nombre, contactos, ids numéricos, funcionario ni descripción completa en el panel. La consulta por código + últimos 4 de cédula sí muestra la descripción solo al dueño del reporte.
 18. **Cuenta ciudadana opcional:** después de guardar se ofrece crear una cuenta con la cédula ya registrada y una contraseña. Se almacena PBKDF2-SHA256 con sal; el login devuelve un token en memoria que permite consultar solo los reportes del propio ciudadano.
 19. **Audio no persistente y transcripción editable:** la nota de voz se transcribe en local, el archivo de audio se elimina siempre y solo se conserva el texto que el ciudadano decide enviar. La transcripción se agrega al input, nunca se envía sola y puede corregirse. La ubicación no depende del texto de la dirección: el punto se marca en el mapa o se obtiene con GPS activo.
+20. **Una sola foto por reporte:** el índice único parcial impide más de una evidencia vinculada. La foto es opcional; si se rechaza o la visión no está disponible, el reporte se guarda sin ella.
+21. **Documentos de identidad siempre rechazados:** aunque el modelo diga que la imagen es relacionada, `contiene_documento = TRUE` obliga a rechazarla, borrar el archivo y no vincularla. También se rechazan contenido inapropiado e imágenes no relacionadas.
+22. **La IA describe, el backend decide:** `probabilidad_relacion` es informativa y no está calibrada; la aceptación usa reglas deterministas (`relacionada`, `contiene_documento`, `contenido_inapropiado`). La descripción de visión no reemplaza la descripción ciudadana.
+23. **Descripción de visión solo en admisha:** `descripcion_ia` vive en `reportes_adjuntos` y solo la devuelve el detalle administrativo autenticado. No se copia a `reportes.descripcion`, no viaja en `Datos` ni se muestra en el chat o en `viewesha`.
 
 ---
 
@@ -820,7 +974,9 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 | Python | 3.10 o superior (el código usa `str \| None` y `list[...]`) |
 | PostgreSQL | 13 o superior, con una base de datos llamada `ganesha` |
 | Ollama | 0.40.18 o superior (versión validada en el análisis); instalado y en ejecución en `http://127.0.0.1:11434` |
-| Modelo | `qwen2.5:3b` descargado (**obligatorio**); el frontend no ofrece otros modelos |
+| Modelo de texto | `qwen2.5:3b` descargado (**obligatorio**); el frontend no ofrece otros modelos |
+| Modelo de visión | `qwen3-vl:2b-instruct` descargado para la foto opcional; sin él, el chat sigue funcionando sin foto y avisa |
+| Pillow | `Pillow==12.3.0`; misma versión en GANESHA y en la entrega; compatible con Python 3.10-3.12 |
 | Internet | Necesario para cargar los mapas y gráficos (Leaflet/OpenStreetMap, markercluster, heat, Chart.js y, en el dashboard, html2canvas/jsPDF para exportar) del chat, geoportal, dashboard y portal público; la geocodificación inversa es opcional |
 
 #### Características mínimas y recomendadas del servidor
@@ -872,8 +1028,9 @@ python -m venv venv
 pip install -r requirements.txt
 
 # Fase 1: incluye faster-whisper, CTranslate2, PyAV y python-multipart.
-# El modelo "small" se descarga en el primer uso y queda en la caché de
-# Hugging Face; para producción se recomienda predescargarlo.
+# Fase 2: incluye Pillow==12.3.0 para validar y normalizar la foto.
+# Los modelos "small" y de visión se descargan en el primer uso; para
+# producción se recomienda predescargarlos.
 ```
 
 ### C. Configurar PostgreSQL
@@ -943,13 +1100,49 @@ CREATE TABLE historial_estados (
     estado_nuevo    VARCHAR(15) NOT NULL,
     cambiado_en     TIMESTAMP NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE reportes_adjuntos (
+    id                    BIGSERIAL PRIMARY KEY,
+    token                 VARCHAR(64) NOT NULL UNIQUE,
+    reporte_id            INTEGER REFERENCES reportes(id) ON DELETE CASCADE,
+    estado                VARCHAR(15) NOT NULL DEFAULT 'temporal'
+                          CHECK (estado IN ('temporal','aceptada','rechazada',
+                                            'vinculada','eliminada')),
+    ruta                  TEXT,
+    mime                  VARCHAR(40) NOT NULL,
+    tamano_bytes          BIGINT NOT NULL,
+    ancho                 INTEGER NOT NULL,
+    alto                  INTEGER NOT NULL,
+    hash_sha256           CHAR(64) NOT NULL,
+    descripcion_ia        TEXT,
+    probabilidad_relacion NUMERIC(3,2)
+                          CHECK (probabilidad_relacion IS NULL
+                                 OR (probabilidad_relacion >= 0
+                                     AND probabilidad_relacion <= 1)),
+    categoria_sugerida    VARCHAR(50),
+    subcategoria_sugerida VARCHAR(60),
+    contiene_rostros      BOOLEAN NOT NULL DEFAULT FALSE,
+    contiene_placas       BOOLEAN NOT NULL DEFAULT FALSE,
+    contiene_documento    BOOLEAN NOT NULL DEFAULT FALSE,
+    motivo_rechazo        TEXT,
+    creado_en             TIMESTAMP NOT NULL DEFAULT NOW(),
+    expira_en             TIMESTAMP
+);
+
+CREATE UNIQUE INDEX idx_adjuntos_reporte_unico
+    ON reportes_adjuntos(reporte_id)
+    WHERE reporte_id IS NOT NULL;
+
+CREATE INDEX idx_adjuntos_pendientes
+    ON reportes_adjuntos(expira_en)
+    WHERE reporte_id IS NULL;
 ```
 
 > [!NOTE]
 > La base aplicada incluye las 10 categorías y 55 subcategorías de referencia de la sección 6.3. Si se recrea la base desde cero, hay que cargar ese seed; sin subcategorías no se pueden crear reportes.
 
 > [!TIP]
-> El DDL completo está versionado en `db/schema.sql`. Para bases existentes, `db/migracion_urgencia.sql` agrega `subcategorias.urgencia_base`, `db/migracion_cedula.sql` agrega la cédula en dos etapas, `db/migracion_codigo_seguimiento.sql` agrega `reportes.codigo_seguimiento` y `db/migracion_cuenta_ciudadano.sql` agrega `ciudadanos.password_hash`. Para pruebas del geoportal, `db/seed_test.sql` carga 3 funcionarios, 8 ciudadanos con cédulas sintéticas válidas y 15 reportes con coordenadas y códigos de seguimiento. Ese archivo es solo para desarrollo y asume una base recién creada.
+> El DDL completo está versionado en `db/schema.sql`. Para bases existentes, `db/migracion_urgencia.sql` agrega `subcategorias.urgencia_base`, `db/migracion_cedula.sql` agrega la cédula en dos etapas, `db/migracion_codigo_seguimiento.sql` agrega `reportes.codigo_seguimiento`, `db/migracion_cuenta_ciudadano.sql` agrega `ciudadanos.password_hash` y `db/migracion_adjuntos.sql` crea `reportes_adjuntos` con sus índices. Para pruebas del geoportal, `db/seed_test.sql` carga 3 funcionarios, 8 ciudadanos con cédulas sintéticas válidas y 15 reportes con coordenadas y códigos de seguimiento. Ese archivo es solo para desarrollo y asume una base recién creada.
 
 > [!IMPORTANT]
 > Este es el esquema vigente. El backend del chat ya fue migrado: `guardar_reporte()` inserta en `ciudadanos` y `reportes`. El panel administrativo consulta las mismas tablas.
@@ -967,11 +1160,12 @@ DB_PASSWORD=tu_contraseña_de_postgres
 
 **Para la IA local solo se necesita Ollama y un modelo.** No se requiere OpenAI, claves de API, PyTorch, Transformers ni ningún otro runtime de IA.
 
-#### Modelo obligatorio
+#### Modelos obligatorios
 
 | Modelo | ¿Obligatorio? | Tamaño aprox. | Uso |
 |--------|---------------|---------------|-----|
-| `qwen2.5:3b` | **Sí** | ~1.9 GB | Modelo fijo del chat ciudadano |
+| `qwen2.5:3b` | **Sí** | ~1.9 GB | Modelo fijo del chat ciudadano (texto) |
+| `qwen3-vl:2b-instruct` | **Sí para la foto** | ~1.9 GB | Análisis de una foto por reporte; sin él, el chat sigue sin foto |
 
 ```bash
 # Verificar que Ollama está instalado
@@ -980,8 +1174,9 @@ ollama --version
 # Iniciar el servicio (si no corre como servicio del sistema)
 ollama serve
 
-# En otra terminal, descargar el modelo obligatorio
+# En otra terminal, descargar los modelos
 ollama pull qwen2.5:3b
+ollama pull qwen3-vl:2b-instruct
 ```
 
 > [!NOTE]
@@ -1029,6 +1224,23 @@ set WHISPER_DOWNLOAD_ROOT=D:\modelos\whisper
 
 > [!IMPORTANT]
 > No actualizar `av` a 19.x: `faster-whisper==1.2.1` falla con `metadata_errors`. La versión fijada es `av==16.1.0`.
+
+#### Foto y visión local
+
+La Fase 2 usa `Pillow==12.3.0` para validar y normalizar la foto y `qwen3-vl:2b-instruct` para analizarla. La carpeta `ganesha/adjuntos/` debe existir o poder crearse; está ignorada por Git. En un servidor nuevo:
+
+```bash
+# 1. Crear la carpeta local de adjuntos
+mkdir ganesha/adjuntos
+
+# 2. Aplicar la migración una sola vez
+psql -U postgres -h localhost -d ganesha -f db/migracion_adjuntos.sql
+
+# 3. Verificar que el modelo de visión está descargado
+ollama list | grep qwen3-vl
+```
+
+La limpieza de temporales vencidos se ejecuta al iniciar y antes de cada subida. Se puede desactivar con `GANESHA_CLEANUP_ADJUNTOS=0` (pruebas o diagnóstico). Las fotos vinculadas no se eliminan automáticamente; la retención de evidencias debe definirse con el municipio.
 
 ### E. Ejecutar las aplicaciones
 
@@ -1081,6 +1293,7 @@ http://127.0.0.1:8002/docs
 6. Cuando el contexto esté completo, el backend calcula urgencia, redacta la descripción y guarda. Aparecerá `✓ Reporte #N registrado` junto con la tarjeta del código de seguimiento; si hay ambigüedad u “Otros”, pedirá una confirmación breve antes.
 7. Guardar el código de seguimiento y usarlo en `http://127.0.0.1:8002/consulta/` junto con los últimos 4 dígitos de la cédula.
 8. Usar `Limpiar chat` para reiniciar conversación, estado y mapa.
+9. Opcional: adjuntar una foto con el botón de cámara o **Elegir archivo**. La foto se analiza antes de guardar; si es aceptada, aparece como evidencia en `admisha`. No incluir documentos de identidad, placas legibles ni rostros.
 
 > [!NOTE]
 > Si Ollama no está corriendo, el backend responde `503`; si PostgreSQL no está disponible, también. Una emergencia real responde con el 911 y no crea un reporte. El mapa Leaflet necesita internet para los tiles de OpenStreetMap; la geocodificación inversa es opcional. La cédula **no se verifica contra el Registro Civil**.
@@ -1115,6 +1328,13 @@ curl -X POST http://127.0.0.1:8000/chat \
 | `AUDIO_MIN_SEGUNDOS` / `AUDIO_MAX_SEGUNDOS` | `ganesha/main.py` | `1` / `60` | Duración válida |
 | `AUDIO_RATE_LIMITE` / `AUDIO_RATE_VENTANA` | `ganesha/main.py` | `10` / `3600` | Rate limit por IP |
 | `AUDIO_TEMP_PREFIX` | `ganesha/main.py` | `ganesha-audio-` | Prefijo del temporal eliminado siempre |
+| `ADJUNTOS_DIR` | `ganesha/main.py` | `ganesha/adjuntos/` | Carpeta local de fotos normalizadas |
+| `VISION_MODELO` / `VISION_TIMEOUT` | `ganesha/main.py` | `qwen3-vl:2b-instruct` / `90` | Modelo y timeout de visión |
+| `IMAGEN_MAX_BYTES` / `IMAGEN_MAX_PIXELES` | `ganesha/main.py` | `10485760` / `20000000` | Límites de subida y decodificación |
+| `IMAGEN_MAX_LADO` / `IMAGEN_CALIDAD` | `ganesha/main.py` | `1600` / `85` | Reducción y calidad JPEG |
+| `IMAGEN_RATE_LIMITE` / `IMAGEN_RATE_VENTANA` | `ganesha/main.py` | `10` / `3600` | Rate limit de fotos por IP |
+| `ADJUNTOS_TTL_HORAS` | `ganesha/main.py` | `24` | Vigencia de una foto temporal |
+| `GANESHA_CLEANUP_ADJUNTOS` | `ganesha/main.py` | `1` | `0` desactiva la limpieza de temporales vencidos; las pruebas la fijan en `0` |
 | `AUDIO_SEMAFORO` | `ganesha/main.py` | `asyncio.Semaphore(1)` | Una transcripción a la vez |
 | `NOMINATIM_REVERSE_URL` | `ganesha/main.py` | `https://nominatim.openstreetmap.org/reverse` | Etiqueta textual para un punto GPS (opcional) |
 | Buscador de direcciones | `ganesha/web/script.js` | `https://nominatim.openstreetmap.org/search` | Búsqueda de direcciones desde la tarjeta del mapa |
@@ -1144,14 +1364,14 @@ curl -X POST http://127.0.0.1:8000/chat \
 
 ## 11. Deuda Técnica y Buenas Prácticas
 
-1. **Dependencias parcialmente versionadas:** `requirements.txt` fija `faster-whisper`, `CTranslate2`, `av` y `python-multipart`; el resto sigue sin versión. Se recomienda anclar también `fastapi`, `psycopg[binary]`, `httpx` y `uvicorn` para reproducibilidad.
+1. **Dependencias parcialmente versionadas:** `requirements.txt` fija `faster-whisper`, `CTranslate2`, `av`, `python-multipart` y `Pillow==12.3.0`; el resto sigue sin versión. Se recomienda anclar también `fastapi`, `psycopg[binary]`, `httpx` y `uvicorn` para reproducibilidad.
 2. **Credenciales parcialmente hardcodeadas:** solo la contraseña se lee de `.env`; host, puerto, base de datos y usuario están en el código. Migrar todo a variables de entorno facilitaría despliegues.
 3. **Autenticación de demostración:** el chat y `viewesha` son públicos por diseño. La gestión de `admisha` exige `X-Funcionario-Id` y valida que el funcionario exista, pero no hay token firmado: el header puede falsificarse. Es aceptable para uso local, no para exposición pública.
 4. **Sin CORS configurado:** cada frontend se sirve desde el mismo origen que su API. Si se separa el frontend, será necesario añadir `CORSMiddleware`.
-5. **Rate limiting limitado:** `viewesha` limita los intentos de "Mi reporte" (8 por IP cada 10 minutos, en memoria) y el endpoint de audio limita 10 audios por IP cada hora, también en memoria; el chat y los endpoints administrativos no tienen límite de peticiones.
+5. **Rate limiting limitado:** `viewesha` limita los intentos de "Mi reporte" (8 por IP cada 10 minutos, en memoria); audio y foto limitan 10 archivos por IP cada hora, también en memoria; el chat y los endpoints administrativos no tienen límite de peticiones.
 6. **Sin logs ni auditoría:** no se registran peticiones ni errores. Las tablas nuevas sí tienen marcas de tiempo (`creado_en`, `cambiado_en`), pero no existe logging de aplicación ni auditoría de accesos.
 7. **Sin migraciones ni ORM:** el esquema se creó manualmente y ahora está versionado en `db/schema.sql`; no hay herramienta de migraciones (Alembic/Flyway) ni ORM.
-8. **Pruebas automatizadas:** `tests/` usa `unittest` y simula Ollama/PostgreSQL para cubrir clasificación, urgencia, preguntas, emergencias, “Otros”, guardado, generación del código de seguimiento y privacidad de `viewesha`. `tests/test_audio.py` cubre tamaño, duración, formato, falta de voz, temporal, rate limit y contrato del endpoint. La validación manual de los 21 casos está en `INFORME_FINAL.md`; la prueba real con Ollama depende de que el servicio esté corriendo.
+8. **Pruebas automatizadas:** `tests/` usa `unittest` y simula Ollama/PostgreSQL para cubrir clasificación, urgencia, preguntas, emergencias, "Otros", guardado, generación del código de seguimiento y privacidad de `viewesha`. `tests/test_audio.py` cubre tamaño, duración, formato, falta de voz, temporal, rate limit y contrato del endpoint. `tests/test_imagenes.py` cubre normalización con Pillow, límites, rate limit, borrado solo temporal, rechazo de documentos, análisis una sola vez y que `descripcion_ia` no salga del detalle administrativo. La suite completa suma **57 pruebas**. La validación manual de los 21 casos está en `INFORME_FINAL.md`; la prueba real con Ollama depende de que el servicio esté corriendo.
 9. **Estado duplicado en el cliente:** `history` y `datos` viven solo en memoria; recargar la página pierde todo. Si se requiere continuidad, habría que persistir el estado o la sesión.
 10. **Marcador de protocolo:** `mensajes_persona_actual()` corta en cualquier mensaje del asistente que contenga `"Reporte registrado"`, no solo al inicio. Si se cambia el cierre, debe conservarse esa subcadena o actualizarse el frontend y el backend a la vez.
 11. **Latencia de dos llamadas:** cada turno puede hacer una extracción y una redacción. Si la redacción no cumple las validaciones, se usa la pregunta determinista y no se duplica la espera con una tercera llamada.
@@ -1168,9 +1388,12 @@ curl -X POST http://127.0.0.1:8000/chat \
 22. **Consulta pública por código + 4 dígitos:** el código es aleatorio y único, pero los últimos 4 dígitos de la cédula son un segundo factor débil. El límite por IP es en memoria y se reinicia al reiniciar el proceso o al usar varios workers.
 23. **Historial del chat sin sesión:** guarda en `localStorage` solo un resumen no sensible de los reportes (código, categoría, subcategoría, urgencia y fecha). Con cuenta, el historial se consulta desde PostgreSQL y el detalle completo vive en la respuesta autenticada.
 24. **Cuenta ciudadana de prototipo:** las contraseñas usan PBKDF2-SHA256 y el token es aleatorio, pero se guarda en memoria y el frontend lo conserva en `localStorage`. Al reiniciar el backend se pierden las sesiones; no hay recuperación de contraseña, verificación de correo ni cookies HttpOnly. No usar tal cual en producción.
-25. **Confianza de visión no calibrada:** en la Fase 0, `qwen3-vl:2b-instruct` devolvió 0,95 para imágenes relacionadas, 0,85 para una mascota no relacionada y 0,50 para un paisaje no relacionado. Al implementar, `confianza` debe definirse como la **probabilidad estimada de que la imagen se relacione con el reporte**, calibrarse con un conjunto etiquetado y combinarse con reglas deterministas; no debe usarse sola para aceptar o rechazar.
+25. **Probabilidad de visión no calibrada:** en la Fase 0, `qwen3-vl:2b-instruct` devolvió 0,95 para imágenes relacionadas, 0,85 para una mascota no relacionada y 0,50 para un paisaje no relacionado. `probabilidad_relacion` se guarda como referencia, pero la aceptación usa reglas deterministas (`relacionada`, `contiene_documento`, `contenido_inapropiado`); debe calibrarse con un conjunto etiquetado antes de usarla como umbral.
 26. **Rate limit de audio en memoria:** `AUDIO_INTENTOS` limita 10 audios por IP cada hora, pero se reinicia al reiniciar el proceso, no se comparte entre workers y usa `request.client.host` (puede ser la IP del proxy). Para producción, moverlo a Redis o a la base y confiar en el proxy para la IP real.
 27. **Precisión del STT con nombres de calles:** en la Fase 0, `faster-whisper small` transcribió correctamente el problema general, pero confundió nombres propios y calles. La transcripción es editable y la ubicación se marca en el mapa o con GPS activo, por lo que el error de dirección no bloquea el reporte; aun así, conviene ampliar `VOCABULARIO_RIOBAMBA` solo con nombres validados por el municipio.
+28. **Rate limit de foto en memoria:** `IMAGEN_INTENTOS` limita 10 fotos por IP cada hora con las mismas limitaciones que el audio; moverlo a Redis o a la base para producción.
+29. **Retención de evidencias:** los temporales vencen a las 24 horas y los rechazados se borran de inmediato, pero las fotos vinculadas no tienen purga automática. El municipio debe definir cuánto tiempo conservar la evidencia y si se elimina al cerrar el reporte; el disco puede crecer sin límite.
+30. **Visión en CPU:** el análisis puede tardar 81-145 s por foto y el semáforo de visión permite una inferencia a la vez. Para uso interactivo se recomienda GPU; sin ella, el chat avisa y permite continuar sin foto.
 
 ---
 
@@ -1256,7 +1479,8 @@ Todos los endpoints `/api/admin/*` requieren `X-Funcionario-Id` de un funcionari
 | GET | `/api/admin/catalogo` | Categorías y subcategorías para filtros; funcionarios disponibles |
 | GET | `/api/admin/ciudadanos` | Lista de solo lectura de ciudadanos con conteo de reportes y si tienen cuenta |
 | GET | `/api/admin/reportes` | Lista paginada con filtros de categoría, subcategoría, urgencia, estado y fechas |
-| GET | `/api/admin/reportes/{id}` | Detalle completo con ciudadano e historial |
+| GET | `/api/admin/reportes/{id}` | Detalle completo con ciudadano, historial y `adjunto` (incluye `descripcion_ia` solo aquí) |
+| GET | `/api/admin/reportes/{id}/adjunto` | Entrega la foto vinculada; exige `X-Funcionario-Id` y nunca expone la ruta del archivo |
 | POST | `/api/admin/reportes/{id}/asignar` | Autoasigna el reporte al funcionario autenticado; rechaza terceros y reportes ya tomados |
 | POST | `/api/admin/reportes/{id}/estado` | Cambia el estado con transiciones válidas e inserta historial; exige que el reporte pertenezca al funcionario autenticado |
 | GET | `/api/admin/dashboard` | KPIs, agregados, carga por funcionario, puntos del mapa y array `reportes` con detalle mínimo (código, ciudadano, categoría, subcategoría, ubicación, lat/lon, urgencia, estado, `creado_en`, `cerrado_en`, `funcionario_id`, `funcionario`, fecha y hora) para los filtros del cliente |
@@ -1281,7 +1505,8 @@ El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `catego
 - Columna izquierda “Filtros” con reinicio inmediato: categoría por chips (Todas y las categorías de `GET /api/admin/catalogo`); urgencia por chips (Todas, Alta, Media, Baja); estado por chips (Todos, Pendiente, En atención, Cerrada); y rango de fechas con chips (Siempre, Hoy, 7 días, 30 días) más Desde/Hasta. Los chips de categoría tienen mayor tamaño; urgencia y estado se muestran como chips compactos en flujo, no como botones de ancho completo. La búsqueda por nombre, cédula, código de seguimiento o subcategoría y el botón “Solo míos” —que compara `funcionario_id` con el funcionario autenticado— están en la cabecera de la cola para dejar espacio a los filtros.
 - Columna central “Cola de reportes”: contador de visibles, orden por “Más recientes”, “Mayor urgencia” o “Más antiguos”, y tarjetas con código, categoría/subcategoría, urgencia, estado, ubicación, fecha y funcionario asignado. Sin resultados muestra “Esperando reportes”; si los filtros ocultan todo, muestra “No hay reportes que coincidan con los filtros.”.
 - Actualización en vivo por `/ws/reportes` con reconexión automática cada 3 segundos y la misma lógica del geoportal. Si el reporte seleccionado cambia, se vuelve a consultar su detalle.
-- Columna derecha “Detalle operativo”: sin selección muestra el mensaje “Selecciona un reporte para ver datos del ciudadano, contacto, ubicación y acciones de atención”. Con selección consulta `GET /api/admin/reportes/{id}` y muestra ciudadano, cédula, teléfono (`tel:`), correo (`mailto:`), ubicación, descripción, código, acciones e historial. El mini mapa Leaflet permanece visible centrado en Riobamba y marca el punto del reporte cuando existe.
+- Columna derecha "Detalle operativo": sin selección muestra el mensaje "Selecciona un reporte para ver datos del ciudadano, contacto, ubicación y acciones de atención". Con selección consulta `GET /api/admin/reportes/{id}` y muestra ciudadano, cédula, teléfono (`tel:`), correo (`mailto:`), ubicación, descripción, código, acciones e historial. El mini mapa Leaflet permanece visible centrado en Riobamba y marca el punto del reporte cuando existe.
+- Evidencia fotográfica: si el reporte tiene una foto vinculada, el detalle muestra la imagen desde `GET /api/admin/reportes/{id}/adjunto`, la **descripción generada por visión**, la probabilidad de relación, categoría/subcategoría sugeridas, dimensiones, tamaño, fecha y banderas de rostros/placas/documento. Esta descripción es la única vista de `descripcion_ia`; no aparece en el chat ni en `viewesha`. Sin foto, muestra "Sin foto adjunta.".
 - Acciones:
   - `pendiente` sin asignar → “Tomar reporte”: `POST /asignar` y luego `POST /estado` con `en atencion`. Si la asignación funciona pero el cambio de estado falla, se muestra el error y queda disponible “Iniciar atención” para reintentar solo el estado, sin volver a asignar.
   - `pendiente` ya asignado al funcionario autenticado → “Iniciar atención” directamente.

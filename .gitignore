@@ -11,3 +11,6 @@ venv/
 .idea/
 .vscode/
 .DS_Store
+
+# Adjuntos locales de GANESHA (nunca se versionan)
+ganesha/adjuntos/

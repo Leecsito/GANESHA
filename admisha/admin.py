@@ -23,6 +23,7 @@ from comun import conectar
 
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
+ADJUNTOS_DIR = BASE_DIR.parent / "ganesha" / "adjuntos"
 
 app = FastAPI(title="GANESHA Admin")
 
@@ -210,6 +211,22 @@ def detalle_reporte(reporte_id: int) -> dict | None:
                 (reporte_id,),
             )
             reporte["historial"] = cur.fetchall()
+            cur.execute(
+                """
+                SELECT token, mime, ancho, alto, tamano_bytes,
+                       descripcion_ia,
+                       probabilidad_relacion::float8 AS probabilidad_relacion,
+                       categoria_sugerida, subcategoria_sugerida,
+                       contiene_rostros, contiene_placas, contiene_documento,
+                       to_char(creado_en, 'YYYY-MM-DD HH24:MI') AS creado_en
+                  FROM reportes_adjuntos
+                 WHERE reporte_id = %s AND estado = 'vinculada'
+                 ORDER BY id DESC
+                 LIMIT 1
+                """,
+                (reporte_id,),
+            )
+            reporte["adjunto"] = cur.fetchone()
             return reporte
 
 
@@ -362,6 +379,47 @@ def reporte_admin(
     if not reporte:
         raise HTTPException(status_code=404, detail="Reporte no encontrado")
     return reporte
+
+
+@app.get("/api/admin/reportes/{reporte_id}/adjunto")
+def adjunto_reporte_admin(
+    reporte_id: int,
+    _funcionario: dict = Depends(funcionario_requerido),
+):
+    """Entrega la evidencia fotográfica solo a funcionarios autenticados."""
+    try:
+        with conectar() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """
+                    SELECT ruta, mime
+                      FROM reportes_adjuntos
+                     WHERE reporte_id = %s AND estado = 'vinculada'
+                     ORDER BY id DESC
+                     LIMIT 1
+                    """,
+                    (reporte_id,),
+                )
+                adjunto = cur.fetchone()
+    except psycopg.OperationalError:
+        raise HTTPException(
+            status_code=503, detail="No se pudo conectar con PostgreSQL"
+        )
+    except psycopg.Error:
+        raise HTTPException(status_code=500, detail="No se pudo leer la imagen")
+
+    if not adjunto or not adjunto.get("ruta"):
+        raise HTTPException(status_code=404, detail="El reporte no tiene foto")
+
+    ruta = ADJUNTOS_DIR / Path(adjunto["ruta"]).name
+    if not ruta.is_file():
+        raise HTTPException(status_code=404, detail="La foto no está disponible")
+
+    return FileResponse(
+        ruta,
+        media_type=adjunto.get("mime") or "image/jpeg",
+        headers={"Cache-Control": "private, max-age=300"},
+    )
 
 
 @app.post("/api/admin/reportes/{reporte_id}/asignar")
