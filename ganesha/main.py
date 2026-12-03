@@ -4375,10 +4375,12 @@ async def chat(body: ChatRequest):
         )
 
     conversacion = mensajes_persona_actual(body.messages)[-12:]
+    datos_originales = body.datos.model_dump()
     previos = normalizar_previos(body.datos, catalogo)
     texto_usuario = ultimo_mensaje_usuario(conversacion)
     es_evento_mapa = body.evento == "ubicacion_confirmada"
-    texto_merge = "" if es_evento_mapa else texto_usuario
+    es_evento_foto = body.evento == "foto_adjunta"
+    texto_merge = "" if (es_evento_mapa or es_evento_foto) else texto_usuario
     if es_evento_mapa:
         previos["intencion"] = "confirmacion_mapa"
 
@@ -4422,6 +4424,34 @@ async def chat(body: ChatRequest):
             "seconds": round(time.perf_counter() - start, 2),
         }
 
+    # Adjuntar una foto es un evento, no una respuesta a la pregunta pendiente.
+    # Solo actualiza el adjunto; no toca nombre, ubicación ni ningún otro campo.
+    if es_evento_foto:
+        if not adjunto:
+            return responder(
+                "No recibí una foto válida. Intenta adjuntarla de nuevo.",
+                datos_originales,
+            )
+        if _vision_contexto_suficiente(previos):
+            try:
+                adjunto = await _procesar_vision_adjunto(adjunto, previos, "")
+            except VisionNoDisponible:
+                adjunto_aviso = (
+                    "No se pudo analizar la foto. Puedes continuar sin ella o "
+                    "intentarlo de nuevo más tarde."
+                )
+            except psycopg.Error:
+                adjunto_aviso = (
+                    "No se pudo guardar el análisis de la foto. Puedes continuar "
+                    "sin ella."
+                )
+        mensaje = (
+            "Foto recibida. Se guardará como evidencia cuando completes el reporte."
+        )
+        if previos.get("pregunta_pendiente"):
+            mensaje += " La pregunta pendiente sigue activa."
+        return responder(mensaje, datos_originales)
+
     # Un reporte ya derivado no se reabre con un mensaje nuevo.
     if previos["emergencia"] or previos["estado_flujo"] == "derivado_emergencia":
         previos["emergencia"] = True
@@ -4445,7 +4475,9 @@ async def chat(body: ChatRequest):
         previos["intentos"] = intentos_previos
 
     tipo_emergencia = (
-        None if es_evento_mapa else detectar_emergencia(texto_usuario)
+        None
+        if (es_evento_mapa or es_evento_foto)
+        else detectar_emergencia(texto_usuario)
     )
     if tipo_emergencia == "emergencia":
         previos["emergencia"] = True
@@ -4457,13 +4489,17 @@ async def chat(body: ChatRequest):
     if cable:
         previos["alerta_seguridad"] = True
         previos["urgencia"] = "alta"
-    elif not es_evento_mapa and detectar_fuera_de_alcance(texto_usuario):
+    elif (
+        not es_evento_mapa
+        and not es_evento_foto
+        and detectar_fuera_de_alcance(texto_usuario)
+    ):
         previos["fuera_de_alcance"] = True
         previos["estado_flujo"] = "fuera_de_alcance"
         previos["pregunta_pendiente"] = None
         return responder(MENSAJE_FUERA_ALCANCE, previos)
 
-    if es_evento_mapa:
+    if es_evento_mapa or es_evento_foto:
         extraido: dict = {}
     else:
         system = (

@@ -393,6 +393,50 @@ class FlujoChatTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("categoría", resultado["respuesta"].lower())
         self.assertEqual(resultado["datos"]["pregunta_pendiente"], "descripcion")
 
+    async def test_foto_evento_no_cambia_nombre(self):
+        datos = main.datos_vacios()
+        datos["pregunta_pendiente"] = "nombre"
+        datos["hechos"] = ["Hay un bache en la calle"]
+        datos["categoria"] = "Vías y tránsito"
+        datos["subcategoria"] = "Bache"
+        adjunto = {
+            "id": 1,
+            "token": "foto-test",
+            "reporte_id": None,
+            "estado": "temporal",
+            "ruta": "foto-test.jpg",
+            "mime": "image/jpeg",
+            "descripcion_ia": None,
+            "motivo_rechazo": None,
+        }
+        body = main.ChatRequest(
+            model="fake",
+            messages=[
+                main.Message(role="assistant", content="¿Cuál es tu nombre?"),
+                main.Message(
+                    role="user", content="Adjunté una foto del problema."
+                ),
+            ],
+            datos=main.Datos(**datos),
+            evento="foto_adjunta",
+            adjunto="foto-test",
+        )
+        with patch.object(main, "cargar_catalogo", lambda: CATALOGO), patch.object(
+            main, "_cargar_adjunto", return_value=adjunto
+        ), patch.object(
+            main, "_vision_contexto_suficiente", return_value=False
+        ):
+            resultado = await main.chat(body)
+
+        self.assertIsNone(resultado["datos"]["nombre"])
+        self.assertEqual(resultado["datos"]["pregunta_pendiente"], "nombre")
+        self.assertIsNone(resultado["datos"]["urgencia"])
+        self.assertEqual(
+            resultado["datos"], main.Datos(**datos).model_dump()
+        )
+        self.assertFalse(resultado["guardado"])
+        self.assertEqual(resultado["adjunto"]["token"], "foto-test")
+
     async def test_chat_emergencia_no_guarda(self):
         datos = main.datos_vacios()
         mensajes = [{"role": "assistant", "content": "Hola."}]

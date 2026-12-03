@@ -614,6 +614,10 @@
   background: #F2E1EE;
 }
 
+.op-evidence-link[hidden] {
+  display: none;
+}
+
 .op-evidence-link img {
   display: block;
   width: 100%;

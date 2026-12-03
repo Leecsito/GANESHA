@@ -52,6 +52,8 @@ function iniciar(sesion) {
   let seleccionadoId = null;
   let huellaSeleccionada = "";
   let detalleToken = 0;
+  let evidenciaToken = 0;
+  let urlsEvidencia = [];
   let accionEnCurso = false;
   let socket = null;
   let reconnectTimer = null;
@@ -199,6 +201,73 @@ function iniciar(sesion) {
 
     bloque.append(dd);
     dl.append(bloque);
+  }
+
+  function revocarEvidencia() {
+    urlsEvidencia.forEach((url) => URL.revokeObjectURL(url));
+    urlsEvidencia = [];
+  }
+
+  async function cargarEvidencia(reporteId, enlace, imagen, estado, token) {
+    try {
+      const respuesta = await fetch(
+        `/api/admin/reportes/${reporteId}/adjunto`,
+        { headers: adminHeaders({ Accept: "image/*" }) }
+      );
+      if (token !== evidenciaToken) return;
+      if (!respuesta.ok) {
+        if (respuesta.status === 404) {
+          throw new Error("La foto no está disponible.");
+        }
+        if (respuesta.status === 401) {
+          throw new Error("No se pudo autenticar la sesión.");
+        }
+        throw new Error(`No se pudo cargar la foto (${respuesta.status}).`);
+      }
+
+      const tipo = respuesta.headers.get("Content-Type") || "";
+      if (!tipo.startsWith("image/")) {
+        throw new Error("El servidor no devolvió una imagen válida.");
+      }
+
+      const blob = await respuesta.blob();
+      if (token !== evidenciaToken) return;
+      if (!blob.size) {
+        throw new Error("La foto está vacía.");
+      }
+
+      const url = URL.createObjectURL(blob);
+      urlsEvidencia.push(url);
+      if (token !== evidenciaToken) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+
+      imagen.addEventListener(
+        "load",
+        () => {
+          if (token !== evidenciaToken) return;
+          enlace.hidden = false;
+          estado.remove();
+        },
+        { once: true }
+      );
+      imagen.addEventListener(
+        "error",
+        () => {
+          URL.revokeObjectURL(url);
+          estado.textContent = "No se pudo mostrar la foto.";
+          estado.classList.add("error-text");
+        },
+        { once: true }
+      );
+      imagen.src = url;
+      enlace.href = url;
+    } catch (error) {
+      if (token !== evidenciaToken) return;
+      estado.textContent = mensajeError(error);
+      estado.classList.add("error-text");
+    }
   }
 
   function fechaReporte(reporte) {
@@ -594,6 +663,8 @@ function iniciar(sesion) {
   function renderDetalle(reporte, error = "") {
     detalleActual = reporte;
     huellaSeleccionada = huellaReporte(reporte);
+    evidenciaToken += 1;
+    revocarEvidencia();
     detalleBadge.className =
       "op-head-badge state-pill " + estadoClase(reporte.estado);
     detalleBadge.textContent =
@@ -645,17 +716,22 @@ function iniciar(sesion) {
     if (adjunto) {
       const figura = crearElemento("div", "op-evidence");
       const enlace = document.createElement("a");
-      enlace.href = `/api/admin/reportes/${reporte.id}/adjunto`;
       enlace.target = "_blank";
       enlace.rel = "noopener";
       enlace.className = "op-evidence-link";
+      enlace.hidden = true;
       enlace.setAttribute("aria-label", "Abrir la foto del reporte");
       const imagen = document.createElement("img");
-      imagen.src = `/api/admin/reportes/${reporte.id}/adjunto`;
       imagen.alt = "Evidencia fotográfica del reporte";
-      imagen.loading = "lazy";
+      imagen.loading = "eager";
+      const estadoEvidencia = crearElemento(
+        "p",
+        "op-hint",
+        "Cargando foto..."
+      );
+      estadoEvidencia.setAttribute("aria-live", "polite");
       enlace.append(imagen);
-      figura.append(enlace);
+      figura.append(enlace, estadoEvidencia);
 
       const metadatos = crearElemento("dl", "op-grid");
       crearDato(
@@ -711,6 +787,13 @@ function iniciar(sesion) {
           )
         );
       }
+      cargarEvidencia(
+        reporte.id,
+        enlace,
+        imagen,
+        estadoEvidencia,
+        evidenciaToken
+      );
       evidencia.append(figura);
     } else {
       evidencia.append(
@@ -1336,6 +1419,7 @@ function iniciar(sesion) {
   window.addEventListener("beforeunload", () => {
     cerrando = true;
     clearTimeout(reconnectTimer);
+    revocarEvidencia();
     if (socket) {
       socket.close();
     }

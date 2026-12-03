@@ -576,11 +576,60 @@ button, select, input { font: inherit; }
 }
 
 .popup-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
   color: #6E5A78;
   font-size: 10.5px;
+}
+
+.popup-meta dt {
+  color: #9B86A4;
+  font-weight: 700;
+}
+
+.popup-meta dd {
+  margin: 0;
+  color: #4E3B59;
+  overflow-wrap: anywhere;
+}
+
+.popup-actions {
+  margin-top: 10px;
+}
+
+.popup-manage {
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+.detail-evidence {
+  display: grid;
+  gap: 8px;
+}
+
+.detail-evidence-link {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #F2E1EE;
+}
+
+.detail-evidence-link[hidden] {
+  display: none;
+}
+
+.detail-evidence-link img {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  object-fit: cover;
+}
+
+.detail-evidence-link:hover img {
+  opacity: .92;
 }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }

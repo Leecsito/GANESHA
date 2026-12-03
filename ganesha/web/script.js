@@ -1682,7 +1682,9 @@ async function enviarTexto(texto, evento = null) {
   const text = texto.trim();
   if (busy || fotoSubiendo) return;
   if (!text && !fotoToken) return;
-  const mensaje = text || "Adjunté una foto del problema.";
+  const esEventoFoto = !text && Boolean(fotoToken);
+  const mensaje = text || (esEventoFoto ? "Foto adjunta" : "Adjunté una foto del problema.");
+  const eventoEnvio = evento || (esEventoFoto ? "foto_adjunta" : null);
 
   if (reporteGuardado) {
     reporteGuardado = null;
@@ -1710,7 +1712,7 @@ async function enviarTexto(texto, evento = null) {
         model,
         messages: history.map(({ role, content }) => ({ role, content })),
         datos,
-        evento,
+        evento: eventoEnvio,
         adjunto: fotoToken || null
       })
     });

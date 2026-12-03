@@ -64,6 +64,7 @@ function iniciar(sesion) {
   const cerrarReportesBtn = document.getElementById("cerrar-reportes");
   const mobileBackdrop = document.getElementById("mobile-panel-backdrop");
   const mobileMedia = window.matchMedia("(max-width: 720px)");
+  const mapaMovilMedia = window.matchMedia("(max-width: 979.98px)");
 
   // Mapa centrado en Riobamba.
   const map = L.map("map", { zoomControl: true }).setView([-1.6706, -78.6546], 13);
@@ -82,6 +83,8 @@ function iniciar(sesion) {
   let detalleActual = null;
   let detalleCargando = false;
   let panelMovil = null;
+  let evidenciaToken = 0;
+  let urlsEvidencia = [];
 
   const filtros = {
     categoria: "",
@@ -93,6 +96,119 @@ function iniciar(sesion) {
   };
   let opcionesCategorias = null;
   let opcionesSubcategorias = null;
+
+  function revocarEvidencia() {
+    urlsEvidencia.forEach((url) => URL.revokeObjectURL(url));
+    urlsEvidencia = [];
+  }
+
+  async function cargarEvidencia(reporteId, enlace, imagen, estado, token) {
+    try {
+      const respuesta = await fetch(
+        `/api/admin/reportes/${reporteId}/adjunto`,
+        { headers: adminHeaders({ Accept: "image/*" }) }
+      );
+      if (token !== evidenciaToken) return;
+      if (!respuesta.ok) {
+        if (respuesta.status === 404) {
+          throw new Error("La foto no está disponible.");
+        }
+        if (respuesta.status === 401) {
+          throw new Error("No se pudo autenticar la sesión.");
+        }
+        throw new Error(`No se pudo cargar la foto (${respuesta.status}).`);
+      }
+
+      const tipo = respuesta.headers.get("Content-Type") || "";
+      if (!tipo.startsWith("image/")) {
+        throw new Error("El servidor no devolvió una imagen válida.");
+      }
+
+      const blob = await respuesta.blob();
+      if (token !== evidenciaToken) return;
+      if (!blob.size) {
+        throw new Error("La foto está vacía.");
+      }
+
+      const url = URL.createObjectURL(blob);
+      urlsEvidencia.push(url);
+      if (token !== evidenciaToken) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+
+      imagen.addEventListener(
+        "load",
+        () => {
+          if (token !== evidenciaToken) return;
+          enlace.hidden = false;
+          estado.remove();
+        },
+        { once: true }
+      );
+      imagen.addEventListener(
+        "error",
+        () => {
+          URL.revokeObjectURL(url);
+          estado.textContent = "No se pudo mostrar la foto.";
+          estado.classList.add("error-text");
+        },
+        { once: true }
+      );
+      imagen.src = url;
+      enlace.href = url;
+    } catch (error) {
+      if (token !== evidenciaToken) return;
+      estado.textContent = error.message || "No se pudo cargar la foto.";
+      estado.classList.add("error-text");
+    }
+  }
+
+  function crearPopupReporte(reporte) {
+    const contenedor = document.createElement("div");
+    contenedor.className = "popup-card";
+
+    const titulo = document.createElement("div");
+    titulo.className = "popup-title";
+    const nombre = document.createElement("strong");
+    nombre.textContent = reporte.subcategoria || "Reporte";
+    const badge = document.createElement("span");
+    badge.className = `badge ${String(reporte.urgencia || "")}`;
+    badge.textContent = reporte.urgencia || "sin urgencia";
+    titulo.append(nombre, badge);
+
+    const meta = document.createElement("dl");
+    meta.className = "popup-meta";
+    [
+      ["Estado", estadoLabel[reporte.estado] || reporte.estado],
+      ["Código", reporte.codigo_seguimiento],
+      ["Ubicación", reporte.ubicacion],
+      ["Fecha", reporte.creado_en],
+    ].forEach(([etiqueta, valor]) => {
+      const dt = document.createElement("dt");
+      dt.textContent = etiqueta;
+      const dd = document.createElement("dd");
+      dd.textContent = valor || "—";
+      meta.append(dt, dd);
+    });
+
+    const acciones = document.createElement("div");
+    acciones.className = "popup-actions";
+    const boton = document.createElement("button");
+    boton.type = "button";
+    boton.className = "primary-btn popup-manage";
+    boton.textContent = "Gestionar";
+    boton.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      map.closePopup();
+      abrirDetalle(reporte.id);
+    });
+    acciones.append(boton);
+
+    contenedor.append(titulo, meta, acciones);
+    return contenedor;
+  }
 
   function filtrados() {
     const { categoria, subcategoria, urgencias, estados, desde, hasta } = filtros;
@@ -338,7 +454,7 @@ function iniciar(sesion) {
     const marcador = marcadores.get(reporte.id);
     if (marcador) {
       map.setView(marcador.getLatLng(), 15, { animate: true });
-      marcador.openPopup();
+      marcador.closePopup();
     }
     abrirDetalle(reporte.id);
   }
@@ -362,20 +478,17 @@ function iniciar(sesion) {
         fillOpacity: 1,
       }).addTo(markersLayer);
 
-      marcador.bindPopup(`
-        <div class="popup-title">
-          <strong>${esc(reporte.subcategoria)}</strong>
-          <span class="badge ${esc(reporte.urgencia)}">${esc(reporte.urgencia)}</span>
-        </div>
-        <div class="popup-desc">${esc(reporte.descripcion)}</div>
-        <div class="popup-meta">
-          <span>${esc(reporte.ciudadano)} · ${esc(reporte.ubicacion)}</span>
-          <span>${esc(reporte.categoria)} · ${esc(reporte.creado_en)}</span>
-          <span>Estado: ${esc(estadoLabel[reporte.estado] || reporte.estado)}</span>
-          <span>Código público: ${esc(reporte.codigo_seguimiento)}</span>
-        </div>
-      `);
-      marcador.on("click", () => abrirDetalle(reporte.id));
+      if (mapaMovilMedia.matches) {
+        marcador.on("click", () => {
+          map.closePopup();
+          abrirDetalle(reporte.id);
+        });
+      } else {
+        marcador.bindPopup(crearPopupReporte(reporte), {
+          maxWidth: 300,
+          minWidth: 240,
+        });
+      }
 
       marcadores.set(reporte.id, marcador);
     });
@@ -519,6 +632,8 @@ function iniciar(sesion) {
   }
 
   function renderDetalle(reporte) {
+    evidenciaToken += 1;
+    revocarEvidencia();
     const asignado = reporte.funcionario_id !== null && reporte.funcionario_id !== undefined;
     const esMio = asignado && Number(reporte.funcionario_id) === Number(admin.id);
     const siguiente =
@@ -577,6 +692,11 @@ function iniciar(sesion) {
       </section>
 
       <section class="detail-section">
+        <h3>Evidencia fotográfica</h3>
+        <div id="detalle-evidencia" class="detail-evidence"></div>
+      </section>
+
+      <section class="detail-section">
         <h3>Ciudadano y ubicación</h3>
         <dl class="detail-grid">
           <div><dt>Nombre</dt><dd>${esc(reporte.ciudadano)}</dd></div>
@@ -606,6 +726,37 @@ function iniciar(sesion) {
         <ol class="timeline">${historial}</ol>
       </section>
     `;
+
+    const evidenciaContenedor = document.getElementById("detalle-evidencia");
+    if (reporte.adjunto) {
+      const enlace = document.createElement("a");
+      enlace.className = "detail-evidence-link";
+      enlace.target = "_blank";
+      enlace.rel = "noopener";
+      enlace.hidden = true;
+      enlace.setAttribute("aria-label", "Abrir la foto del reporte");
+      const imagen = document.createElement("img");
+      imagen.alt = "Evidencia fotográfica del reporte";
+      imagen.loading = "eager";
+      const estadoEvidencia = document.createElement("p");
+      estadoEvidencia.className = "detail-hint";
+      estadoEvidencia.setAttribute("aria-live", "polite");
+      estadoEvidencia.textContent = "Cargando foto...";
+      enlace.append(imagen);
+      evidenciaContenedor.append(enlace, estadoEvidencia);
+      cargarEvidencia(
+        reporte.id,
+        enlace,
+        imagen,
+        estadoEvidencia,
+        evidenciaToken
+      );
+    } else {
+      const vacio = document.createElement("p");
+      vacio.className = "detail-hint";
+      vacio.textContent = "Sin foto adjunta.";
+      evidenciaContenedor.append(vacio);
+    }
 
     const tomarBtn = document.getElementById("detalle-tomar");
     if (tomarBtn) {
@@ -837,8 +988,19 @@ function iniciar(sesion) {
   }
   ajustarPanelesMoviles();
 
+  const ajustarInteraccionMapa = () => {
+    map.closePopup();
+    render();
+  };
+  if (typeof mapaMovilMedia.addEventListener === "function") {
+    mapaMovilMedia.addEventListener("change", ajustarInteraccionMapa);
+  } else {
+    mapaMovilMedia.addListener(ajustarInteraccionMapa);
+  }
+
   window.addEventListener("beforeunload", () => {
     clearTimeout(reconnectTimer);
+    revocarEvidencia();
     if (socket) {
       socket.onclose = null;
       socket.close();
