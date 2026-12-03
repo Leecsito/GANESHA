@@ -92,6 +92,7 @@ class InsightRequest(BaseModel):
     desde: str | None = None
     hasta: str | None = None
     funcionario: str | None = None
+    grafico: str | None = None
 
 
 def _buscar_funcionario(funcionario_id: int) -> dict | None:
@@ -714,6 +715,7 @@ async def dashboard_insight(
         reportes,
         body.model_dump(exclude_none=True),
         modo="admin",
+        grafico=body.grafico,
     )
 
 

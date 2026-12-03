@@ -1876,3 +1876,70 @@ body.exporting .map-center {
 .insight-result li { margin-bottom: 5px; }
 .insight-loading { margin: 0; color: var(--dash-muted); }
 .insight-disclaimer { margin: 8px 0 0; color: var(--dash-muted); font-size: 10.5px; }
+
+
+/* Botón de IA por gráfico */
+.insight-card { position: relative; }
+.insight-icon-btn {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  border: 1px solid #E7D6E4;
+  border-radius: 8px;
+  background: #FFF8FC;
+  color: #86396E;
+  font-size: 13px;
+  cursor: pointer;
+}
+.insight-icon-btn:hover { background: #FFE4F6; border-color: #C23E73; }
+.insight-icon-btn:disabled { opacity: .55; cursor: wait; }
+.insight-popover {
+  position: absolute;
+  z-index: 40;
+  top: 52px;
+  right: 12px;
+  width: min(330px, calc(100% - 24px));
+  padding: 12px;
+  border: 1px solid #E7D6E4;
+  border-radius: 12px;
+  background: #FFFFFF;
+  box-shadow: 0 18px 44px rgba(29, 53, 109, 0.22);
+}
+.insight-popover header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.insight-popover header strong { color: #1D356D; font-size: 12px; }
+.insight-close {
+  width: 24px;
+  height: 24px;
+  border: 1px solid #E7D6E4;
+  border-radius: 6px;
+  background: #FFF8FC;
+  color: #6E5A78;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.insight-popover h4 {
+  margin: 8px 0 3px;
+  color: #86396E;
+  font-size: 10px;
+  letter-spacing: .4px;
+  text-transform: uppercase;
+}
+.insight-popover p { margin: 0; color: #3A2A44; font-size: 11.5px; line-height: 1.5; }
+.insight-loading { color: #6E5A78 !important; }
+.insight-disclaimer {
+  margin-top: 9px !important;
+  padding-top: 8px;
+  border-top: 1px solid #F1DCEA;
+  color: #6E5A78 !important;
+  font-size: 10px !important;
+}

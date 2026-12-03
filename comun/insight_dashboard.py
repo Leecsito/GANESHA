@@ -187,9 +187,10 @@ def validar_hallazgos(hallazgos: list[str], hechos: dict) -> bool:
     return True
 
 
-async def _ollama(hechos: dict) -> list[str] | None:
+async def _ollama(hechos: dict, grafico: str | None = None) -> list[str] | None:
     prompt = (
-        "Redacta entre 3 y 5 hallazgos breves en español claro para un dashboard municipal. "
+        f"Analiza el gráfico '{grafico or 'general'}' del dashboard municipal. "
+        "Redacta entre 3 y 5 hallazgos breves en español claro. "
         "Cada hallazgo debe incluir una recomendación. Usa SOLO los hechos entregados; "
         "no inventes números, porcentajes, categorías, zonas ni nombres. No calcules "
         "porcentajes nuevos: usa solo los que aparecen en los hechos. Devuelve exactamente "
@@ -245,6 +246,7 @@ async def generar_insight(
     horas: list[int] | None = None,
     zonas: list[dict] | None = None,
     modo: str = "publico",
+    grafico: str | None = None,
 ) -> dict:
     hechos = construir_hechos(reportes, filtros, horas, zonas)
     if hechos["datos"]["total"] < 5:
@@ -255,7 +257,7 @@ async def generar_insight(
         }
     clave = hashlib.sha256(
         json.dumps(
-            {"modo": modo, "filtros": filtros, "hechos": hechos["datos"]},
+            {"modo": modo, "grafico": grafico, "filtros": filtros, "hechos": hechos["datos"]},
             sort_keys=True,
             ensure_ascii=False,
         ).encode()
@@ -264,7 +266,7 @@ async def generar_insight(
         guardado = _CACHE.get(clave)
         if guardado and time.time() - guardado[0] < CACHE_TTL:
             return {**guardado[1], "cache": True}
-    hallazgos = await _ollama(hechos)
+    hallazgos = await _ollama(hechos, grafico)
     if not hallazgos or not validar_hallazgos(hallazgos, hechos):
         hallazgos = plantilla(hechos)
         fuente = "plantilla"

@@ -38,7 +38,7 @@ class InsightTest(unittest.IsolatedAsyncioTestCase):
     async def test_anti_invencion_usa_plantilla(self):
         reportes = [reporte(i) for i in range(6)]
 
-        async def falso(_hechos):
+        async def falso(_hechos, _grafico=None):
             return ["Hay 999 reportes.", "La zona Marte lidera.", "Categoría Inventada."]
 
         with patch.object(insight, "_ollama", falso):
@@ -50,7 +50,7 @@ class InsightTest(unittest.IsolatedAsyncioTestCase):
         reportes = [reporte(i) for i in range(6)]
         llamadas = 0
 
-        async def falso(hechos):
+        async def falso(hechos, _grafico=None):
             nonlocal llamadas
             llamadas += 1
             return insight.plantilla(hechos)

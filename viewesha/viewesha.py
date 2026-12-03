@@ -47,6 +47,7 @@ class InsightRequest(BaseModel):
     estado: str | None = None
     desde: str | None = None
     hasta: str | None = None
+    grafico: str | None = None
 
 
 def _permitir_insight(ip: str) -> bool:
@@ -434,6 +435,7 @@ async def insight_publico(body: InsightRequest, request: Request):
         horas=panel["horas"],
         zonas=panel["zonas"],
         modo="publico",
+        grafico=body.grafico,
     )
 
 

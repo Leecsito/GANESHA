@@ -1342,34 +1342,141 @@ aplicarRango("todo");
 cargarCatalogo();
 cargar();
 
-/* Análisis con IA local (solo agregados públicos) */
-async function analizarConIA() {
-  const boton = $("insight-btn");
-  const caja = $("insight-result");
-  if (!boton || !caja) return;
+
+
+/* Botón de IA por gráfico */
+const INSIGHT_URL = "/api/publico/insight";
+const INSIGHT_MAPA_GRAFICOS = [
+  [/tendencia/i, "tendencia"],
+  [/hora/i, "horas"],
+  [/composición por categoría/i, "categorias"],
+  [/estado de atención/i, "estado"],
+  [/urgencia/i, "urgencia"],
+  [/problemas más frecuentes/i, "problemas"],
+  [/zonas con mayor concentración/i, "zonas"],
+  [/mapa de calor/i, "mapa"],
+  [/carga por funcionario/i, "funcionario"],
+];
+
+function insightClave(titulo) {
+  const encontrado = INSIGHT_MAPA_GRAFICOS.find(([patron]) => patron.test(titulo || ""));
+  return encontrado ? encontrado[1] : null;
+}
+
+function insightCerrar() {
+  document.querySelectorAll(".insight-popover").forEach((popover) => {
+    popover.hidden = true;
+  });
+}
+
+function insightCrearPopover() {
+  const popover = document.createElement("section");
+  popover.className = "insight-popover";
+  popover.hidden = true;
+  const cabecera = document.createElement("header");
+  const titulo = document.createElement("strong");
+  titulo.textContent = "Análisis IA";
+  const cerrar = document.createElement("button");
+  cerrar.type = "button";
+  cerrar.className = "insight-close";
+  cerrar.setAttribute("aria-label", "Cerrar análisis");
+  cerrar.textContent = "×";
+  cabecera.append(titulo, cerrar);
+  const carga = document.createElement("p");
+  carga.className = "insight-loading";
+  carga.textContent = "Analizando datos agregados…";
+  const secciones = document.createElement("div");
+  secciones.className = "insight-sections";
+  secciones.hidden = true;
+  const hMuestra = document.createElement("h4");
+  hMuestra.textContent = "Qué muestra";
+  const pMuestra = document.createElement("p");
+  pMuestra.className = "insight-muestra";
+  const hSignifica = document.createElement("h4");
+  hSignifica.textContent = "Qué significa";
+  const pSignifica = document.createElement("p");
+  pSignifica.className = "insight-significa";
+  const aviso = document.createElement("p");
+  aviso.className = "insight-disclaimer";
+  aviso.textContent = "Generado por IA local a partir de datos agregados; verifica antes de decidir.";
+  secciones.append(hMuestra, pMuestra, hSignifica, pSignifica, aviso);
+  popover.append(cabecera, carga, secciones);
+  cerrar.addEventListener("click", insightCerrar);
+  return popover;
+}
+
+async function insightAnalizar(boton, popover, clave) {
+  const carga = popover.querySelector(".insight-loading");
+  const secciones = popover.querySelector(".insight-sections");
+  const muestra = popover.querySelector(".insight-muestra");
+  const significa = popover.querySelector(".insight-significa");
+  insightCerrar();
+  popover.hidden = false;
   boton.disabled = true;
-  caja.hidden = false;
-  caja.replaceChildren(crearElemento("p", "insight-loading", "Analizando datos agregados…"));
+  carga.hidden = false;
+  carga.textContent = "Analizando datos agregados…";
+  secciones.hidden = true;
   try {
-    const respuesta = await fetch("/api/publico/insight", {
+    const respuesta = await fetch(INSIGHT_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(state.filtros),
+      body: JSON.stringify({ ...state.filtros, grafico: clave }),
     });
     const data = await respuesta.json().catch(() => ({}));
     if (!respuesta.ok) {
       throw new Error(typeof data.detail === "string" ? data.detail : "No se pudo generar el análisis.");
     }
-    caja.replaceChildren();
-    caja.append(crearElemento("h3", "", "Análisis IA"));
-    const lista = crearElemento("ul");
-    (data.hallazgos || []).forEach((texto) => lista.append(crearElemento("li", "", texto)));
-    caja.append(lista, crearElemento("p", "insight-disclaimer", "Generado por IA local a partir de datos agregados; verifica antes de decidir."));
+    const hallazgos = Array.isArray(data.hallazgos) ? data.hallazgos : [];
+    carga.hidden = true;
+    secciones.hidden = false;
+    if (data.fuente === "insuficiente" || !hallazgos.length) {
+      muestra.textContent = hallazgos[0] || "Datos insuficientes para un análisis confiable.";
+      significa.textContent = "Amplía el período o los filtros para obtener más reportes.";
+    } else {
+      muestra.textContent = hallazgos[0];
+      significa.textContent = hallazgos.slice(1).join(" ") || hallazgos[0];
+    }
   } catch (error) {
-    caja.replaceChildren(crearElemento("p", "insight-loading", error.message || "No se pudo generar el análisis."));
+    carga.hidden = false;
+    carga.textContent = error.message || "No se pudo generar el análisis.";
   } finally {
     boton.disabled = false;
   }
 }
 
-$("insight-btn")?.addEventListener("click", analizarConIA);
+function insightIniciar() {
+  document.querySelectorAll("article").forEach((tarjeta) => {
+    const encabezado = tarjeta.querySelector(".chart-head, .card-head, header");
+    const titulo = tarjeta.querySelector("h2");
+    if (!encabezado || !titulo) return;
+    const clave = insightClave(titulo.textContent);
+    if (!clave || encabezado.querySelector(".insight-icon-btn")) return;
+    const boton = document.createElement("button");
+    boton.type = "button";
+    boton.className = "insight-icon-btn";
+    boton.title = "Analizar con IA";
+    boton.setAttribute("aria-label", "Analizar con IA");
+    const icono = document.createElement("i");
+    icono.className = "fa-solid fa-wand-magic-sparkles";
+    icono.setAttribute("aria-hidden", "true");
+    boton.append(icono);
+    const popover = insightCrearPopover();
+    tarjeta.classList.add("insight-card");
+    tarjeta.append(popover);
+    boton.addEventListener("click", (evento) => {
+      evento.stopPropagation();
+      insightAnalizar(boton, popover, clave);
+    });
+    encabezado.append(boton);
+  });
+}
+
+document.addEventListener("click", (evento) => {
+  if (!evento.target.closest(".insight-popover") && !evento.target.closest(".insight-icon-btn")) {
+    insightCerrar();
+  }
+});
+document.addEventListener("keydown", (evento) => {
+  if (evento.key === "Escape") insightCerrar();
+});
+setTimeout(insightIniciar, 0);
