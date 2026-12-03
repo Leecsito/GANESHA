@@ -1110,7 +1110,7 @@ a { color: inherit; }
 }
 
 /* =========================================================
-   Paridad con el dashboard administrativo (modo público)
+   Paridad con el dashboard administrativo (modo pÃºblico)
    ========================================================= */
 .public-main {
   display: grid;
@@ -1289,7 +1289,7 @@ a { color: inherit; }
   .donut-layout { grid-template-columns: 1fr; }
 }
 
-/* Exportación: dos páginas llenas, grilla 3x2 y textos legibles */
+/* ExportaciÃ³n: dos pÃ¡ginas llenas, grilla 3x2 y textos legibles */
 .export-page {
   padding: 28px 30px 20px;
   font-size: 11px;
@@ -1379,7 +1379,7 @@ a { color: inherit; }
   min-height: 0;
 }
 
-/* Análisis IA del panel público */
+/* AnÃ¡lisis IA del panel pÃºblico */
 .insight-bar {
   grid-column: 1 / -1;
   display: flex;

@@ -1342,14 +1342,14 @@ aplicarRango("todo");
 cargarCatalogo();
 cargar();
 
-/* An·lisis con IA local (solo agregados p˙blicos) */
+/* An√°lisis con IA local (solo agregados p√∫blicos) */
 async function analizarConIA() {
   const boton = $("insight-btn");
   const caja = $("insight-result");
   if (!boton || !caja) return;
   boton.disabled = true;
   caja.hidden = false;
-  caja.replaceChildren(crearElemento("p", "insight-loading", "Analizando datos agregadosÖ"));
+  caja.replaceChildren(crearElemento("p", "insight-loading", "Analizando datos agregados‚Ä¶"));
   try {
     const respuesta = await fetch("/api/publico/insight", {
       method: "POST",
@@ -1358,15 +1358,15 @@ async function analizarConIA() {
     });
     const data = await respuesta.json().catch(() => ({}));
     if (!respuesta.ok) {
-      throw new Error(typeof data.detail === "string" ? data.detail : "No se pudo generar el an·lisis.");
+      throw new Error(typeof data.detail === "string" ? data.detail : "No se pudo generar el an√°lisis.");
     }
     caja.replaceChildren();
-    caja.append(crearElemento("h3", "", "An·lisis IA"));
+    caja.append(crearElemento("h3", "", "An√°lisis IA"));
     const lista = crearElemento("ul");
     (data.hallazgos || []).forEach((texto) => lista.append(crearElemento("li", "", texto)));
     caja.append(lista, crearElemento("p", "insight-disclaimer", "Generado por IA local a partir de datos agregados; verifica antes de decidir."));
   } catch (error) {
-    caja.replaceChildren(crearElemento("p", "insight-loading", error.message || "No se pudo generar el an·lisis."));
+    caja.replaceChildren(crearElemento("p", "insight-loading", error.message || "No se pudo generar el an√°lisis."));
   } finally {
     boton.disabled = false;
   }
