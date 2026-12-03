@@ -97,10 +97,10 @@
         <span class="filter-label">Fechas</span>
         <div id="rangos-fecha" class="chip-group" role="group" aria-label="Atajos de fecha">
           <button class="chip" type="button" data-rango="7" aria-pressed="false">7 días</button>
-          <button class="chip" type="button" data-rango="30" aria-pressed="true">30 días</button>
+          <button class="chip" type="button" data-rango="30" aria-pressed="false">30 días</button>
           <button class="chip" type="button" data-rango="mes" aria-pressed="false">Este mes</button>
           <button class="chip" type="button" data-rango="trimestre" aria-pressed="false">Este trimestre</button>
-          <button class="chip" type="button" data-rango="todo" aria-pressed="false">Todo</button>
+          <button class="chip" type="button" data-rango="todo" aria-pressed="true">Todo</button>
         </div>
         <div class="date-range">
           <label class="date-field">
@@ -167,7 +167,7 @@
         <p id="map-empty" class="chart-empty map-empty" hidden>Sin reportes georreferenciados para este filtro.</p>
       </article>
 
-      <article class="panel-card chart-card chart-wide">
+      <article class="panel-card chart-card chart-trend">
         <header class="card-head">
           <div>
             <h2>Tendencia de reportes</h2>
@@ -180,24 +180,45 @@
         </div>
       </article>
 
-      <article class="panel-card chart-card">
+      <article class="panel-card chart-card chart-hours">
+        <header class="card-head">
+          <div>
+            <h2>Distribución por hora del día</h2>
+            <p>Franjas horarias de recepción de reportes</p>
+          </div>
+          <span id="pico-hora" class="peak-badge" hidden></span>
+        </header>
+        <div class="chart-box chart-box-small">
+          <canvas id="chart-horas" aria-label="Distribución de reportes por hora del día"></canvas>
+          <p class="chart-empty" hidden>Sin datos para este filtro.</p>
+        </div>
+      </article>
+
+      <article class="panel-card chart-card chart-category">
         <header class="card-head">
           <div>
             <h2>Composición por categoría</h2>
             <p>Distribución de los reportes filtrados</p>
           </div>
         </header>
-        <div class="chart-box">
-          <canvas id="chart-categoria" aria-label="Composición por categoría"></canvas>
-          <p class="chart-empty" hidden>Sin datos para este filtro.</p>
+        <div class="donut-layout">
+          <div class="donut-box">
+            <canvas id="chart-categoria" aria-label="Composición por categoría"></canvas>
+            <div class="donut-center" aria-hidden="true">
+              <strong id="donut-total">0</strong>
+              <span>reportes</span>
+            </div>
+          </div>
+          <ul id="categoria-leyenda" class="donut-legend"></ul>
         </div>
+        <p class="chart-empty" hidden>Sin datos para este filtro.</p>
       </article>
 
-      <article class="panel-card">
+      <article class="panel-card chart-top">
         <header class="card-head">
           <div>
             <h2>Problemas más frecuentes</h2>
-            <p>Top 5 de subcategorías</p>
+            <p>Top 5 de subcategorías, participación y abiertos</p>
           </div>
         </header>
         <ol id="top-subcategorias" class="rank-list">
@@ -205,7 +226,7 @@
         </ol>
       </article>
 
-      <article class="panel-card">
+      <article class="panel-card chart-zones">
         <header class="card-head">
           <div>
             <h2>Zonas con mayor concentración</h2>
@@ -217,7 +238,7 @@
         </ol>
       </article>
 
-      <article class="panel-card">
+      <article class="panel-card chart-state">
         <header class="card-head">
           <div>
             <h2>Estado de atención</h2>
@@ -229,7 +250,7 @@
         </div>
       </article>
 
-      <article class="panel-card chart-card chart-wide">
+      <article class="panel-card chart-card chart-urgency">
         <header class="card-head">
           <div>
             <h2>Distribución por urgencia</h2>
@@ -310,13 +331,19 @@
           <div class="export-card-head"><h2>Tendencia</h2></div>
           <canvas id="export-chart-tendencia" aria-label="Tendencia de reportes"></canvas>
         </div>
-        <div class="export-card">
-          <div class="export-card-head"><h2>Zonas con mayor concentración</h2></div>
-          <ol id="export-zonas" class="export-list"></ol>
+        <div class="export-card export-hours">
+          <div class="export-card-head"><h2>Distribución por hora</h2></div>
+          <canvas id="export-chart-horas" aria-label="Distribución por hora del día"></canvas>
         </div>
-        <div class="export-card">
-          <div class="export-card-head"><h2>Problemas más frecuentes</h2></div>
-          <ol id="export-top" class="export-list"></ol>
+        <div class="export-card export-rankings">
+          <div class="export-rank-block">
+            <div class="export-card-head"><h2>Zonas con mayor concentración</h2></div>
+            <ol id="export-zonas" class="export-list"></ol>
+          </div>
+          <div class="export-rank-block">
+            <div class="export-card-head"><h2>Problemas más frecuentes</h2></div>
+            <ol id="export-top" class="export-list"></ol>
+          </div>
         </div>
         <div class="export-card">
           <div class="export-card-head"><h2>Composición por categoría</h2></div>

@@ -34,6 +34,7 @@ def reporte(
     cerrado_en=None,
     lat=-1.6631,
     lon=-78.6541,
+    ubicacion="Av. Daniel León Borja 123",
 ):
     return {
         "categoria": categoria,
@@ -44,6 +45,7 @@ def reporte(
         "cerrado_en": cerrado_en,
         "lat": lat,
         "lon": lon,
+        "ubicacion": ubicacion,
     }
 
 
@@ -63,12 +65,13 @@ class PrivacidadVieweshaTest(unittest.TestCase):
             "funcionarios",
             "ciudadano_id",
             "funcionario_id",
-            "ubicacion",
-            "hh24",
             "descripcion_ia",
             "reportes_adjuntos",
         ):
             self.assertNotIn(prohibido, sql)
+        # La ubicación se usa solo para nombrar zonas agregadas; nunca se
+        # devuelve por reporte.
+        self.assertIn("r.ubicacion", sql)
         self.assertIn("round(r.latitud::numeric, 3)", sql)
         self.assertIn("round(r.longitud::numeric, 3)", sql)
         self.assertIn("to_char(r.creado_en, 'yyyy-mm-dd') as fecha", sql)
@@ -133,6 +136,8 @@ class PrivacidadVieweshaTest(unittest.TestCase):
             {
                 **reporte(estado="cerrada", cerrado_en="2026-11-02"),
                 "creado_en": "2026-11-01 10:00",
+                "creado_ts": "2026-11-01 10:00:00",
+                "cerrado_ts": "2026-11-04 10:00:00",
                 "id": 3,
                 "ciudadano_id": 7,
                 "funcionario_id": 2,
@@ -153,7 +158,8 @@ class PrivacidadVieweshaTest(unittest.TestCase):
             respuesta = self.cliente.get("/api/publico/panel")
         self.assertEqual(respuesta.status_code, 200)
         data = respuesta.json()
-        self.assertEqual(set(data), {"kpis", "reportes", "zonas"})
+        self.assertEqual(set(data), {"kpis", "reportes", "horas", "zonas"})
+        self.assertEqual(len(data["horas"]), 24)
         self.assertEqual(len(data["reportes"]), 1)
         self.assertEqual(
             set(data["reportes"][0]),
@@ -179,6 +185,7 @@ class PrivacidadVieweshaTest(unittest.TestCase):
                 "tiempo_promedio_resolucion",
             },
         )
+        self.assertEqual(data["kpis"]["tiempo_promedio_resolucion"], 3.0)
         for lat, lon in (
             (data["reportes"][0]["lat"], data["reportes"][0]["lon"]),
         ):
@@ -198,6 +205,8 @@ class PrivacidadVieweshaTest(unittest.TestCase):
             "funcionario_id",
             "descripcion",
             "creado_en",
+            "creado_ts",
+            "cerrado_ts",
             "codigo_seguimiento",
         ):
             self.assertNotIn(sensible, texto)
@@ -218,19 +227,20 @@ class PrivacidadVieweshaTest(unittest.TestCase):
 
     def test_zonas_solo_agrupan_tres_o_mas_reportes(self):
         filas = [
-            reporte(lat=-1.6631, lon=-78.6541),
-            reporte(lat=-1.6632, lon=-78.6542),
-            reporte(lat=-1.6633, lon=-78.6543),
-            reporte(lat=-1.6700, lon=-78.6600),
-            reporte(lat=-1.6701, lon=-78.6601),
+            reporte(lat=-1.6631, lon=-78.6541, ubicacion="Av. Daniel León Borja 123"),
+            reporte(lat=-1.6632, lon=-78.6542, ubicacion="Av. Daniel León Borja 456"),
+            reporte(lat=-1.6633, lon=-78.6543, ubicacion="Av. Daniel León Borja"),
+            reporte(lat=-1.6700, lon=-78.6600, ubicacion="Calle Espejo 10"),
+            reporte(lat=-1.6701, lon=-78.6601, ubicacion="Calle Espejo 20"),
         ]
         data = viewesha.construir_panel(filas)
         self.assertEqual(len(data["zonas"]), 1)
-        self.assertEqual(data["zonas"][0]["zona"], "Zona 1")
+        self.assertEqual(data["zonas"][0]["zona"], "Av. Daniel León Borja")
         self.assertEqual(data["zonas"][0]["total"], 3)
         self.assertNotIn("lat", data["zonas"][0])
         self.assertNotIn("lon", data["zonas"][0])
         self.assertNotIn("-1.663", json.dumps(data["zonas"]))
+        self.assertNotIn("123", data["zonas"][0]["zona"])
 
     def test_kpis_y_tiempo_promedio_en_dias(self):
         filas = [
@@ -246,6 +256,20 @@ class PrivacidadVieweshaTest(unittest.TestCase):
         self.assertEqual(data["kpis"]["pendientes"], 1)
         self.assertEqual(data["kpis"]["tasa_cierre"], 50.0)
         self.assertEqual(data["kpis"]["tiempo_promedio_resolucion"], 3.0)
+
+    def test_horas_agregadas_sin_timestamps_por_reporte(self):
+        filas = [
+            {**reporte(), "creado_en": "2026-11-01 08:15"},
+            {**reporte(), "creado_en": "2026-11-01 08:45"},
+            {**reporte(), "creado_en": "2026-11-01 17:05"},
+        ]
+        data = viewesha.construir_panel(filas)
+        self.assertEqual(len(data["horas"]), 24)
+        self.assertEqual(data["horas"][8], 2)
+        self.assertEqual(data["horas"][17], 1)
+        texto = json.dumps(data["horas"])
+        self.assertNotIn("08:15", texto)
+        self.assertNotIn("creado_en", texto)
 
     def test_tiempo_promedio_sin_cerradas_es_nulo(self):
         data = viewesha.construir_panel([reporte()])

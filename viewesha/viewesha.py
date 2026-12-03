@@ -6,6 +6,7 @@ nombre del funcionario.
 """
 
 import math
+import re
 import threading
 import time
 from datetime import date, datetime
@@ -44,11 +45,17 @@ PANEL_SQL = """
            sub.nombre AS subcategoria,
            r.estado,
            r.urgencia,
+           r.ubicacion,
            to_char(r.creado_en, 'YYYY-MM-DD') AS fecha,
+           to_char(r.creado_en, 'YYYY-MM-DD HH24:MI:SS') AS creado_ts,
            (SELECT to_char(min(h.cambiado_en), 'YYYY-MM-DD')
               FROM historial_estados h
              WHERE h.reporte_id = r.id AND h.estado_nuevo = 'cerrada')
                AS cerrado_en,
+           (SELECT to_char(min(h.cambiado_en), 'YYYY-MM-DD HH24:MI:SS')
+              FROM historial_estados h
+             WHERE h.reporte_id = r.id AND h.estado_nuevo = 'cerrada')
+               AS cerrado_ts,
            CASE WHEN r.latitud IS NULL THEN NULL
                 ELSE round(r.latitud::numeric, 3)::double precision END AS lat,
            CASE WHEN r.longitud IS NULL THEN NULL
@@ -180,39 +187,123 @@ def _dias_resolucion(inicio: str | None, fin: str | None) -> int | None:
     return max(0, (fecha_fin - fecha_inicio).days)
 
 
-def _zonas_concentracion(reportes: list[dict]) -> list[dict]:
+def _nombre_zona(ubicacion: str | None) -> str:
+    """Extrae calle o sector; elimina números de casa al final."""
+    texto = str(ubicacion or "").split(",")[0].strip()
+    texto = re.sub(
+        r"\s+(?:#|n\.?[ºo]|no\.?)?\s*\d+[a-zA-Z]?\s*$",
+        "",
+        texto,
+        flags=re.IGNORECASE,
+    )
+    texto = texto.strip(" .,-")
+    return texto[:90] or "Sector sin nombre"
+
+
+def _sector_zona(lat: float, lon: float) -> str:
+    """Sufijo estable para desambiguar zonas con el mismo nombre."""
+    if abs(lat + 1.6706) >= abs(lon + 78.6546):
+        return "sector norte" if lat >= -1.6706 else "sector sur"
+    return "sector este" if lon >= -78.6546 else "sector oeste"
+
+
+def _zonas_concentracion(filas: list[dict]) -> list[dict]:
     """Agrupa en celdas de ~500 m; solo devuelve zonas con 3 o más reportes."""
     grupos: dict[tuple[int, int], dict] = {}
-    for reporte in reportes:
-        lat = reporte.get("lat")
-        lon = reporte.get("lon")
+    for fila in filas:
+        lat = fila.get("lat")
+        lon = fila.get("lon")
         if lat is None or lon is None:
             continue
         clave = (
             math.floor(float(lat) / GRID_ZONA),
             math.floor(float(lon) / GRID_ZONA),
         )
-        grupo = grupos.setdefault(clave, {"total": 0, "abiertos": 0})
+        grupo = grupos.setdefault(
+            clave,
+            {
+                "total": 0,
+                "abiertos": 0,
+                "nombres": {},
+                "lat": float(lat),
+                "lon": float(lon),
+            },
+        )
         grupo["total"] += 1
-        if reporte.get("estado") != "cerrada":
+        if fila.get("estado") != "cerrada":
             grupo["abiertos"] += 1
+        nombre = _nombre_zona(fila.get("ubicacion"))
+        grupo["nombres"][nombre] = grupo["nombres"].get(nombre, 0) + 1
 
     ordenados = sorted(
         grupos.items(),
         key=lambda item: (-item[1]["total"], item[0]),
     )
     zonas = []
-    for indice, (_clave, grupo) in enumerate(ordenados[:5], start=1):
+    usados: set[str] = set()
+    for _clave, grupo in ordenados[:5]:
         if grupo["total"] < 3:
             continue
+        nombre = max(
+            grupo["nombres"].items(),
+            key=lambda item: (item[1], item[0]),
+        )[0]
+        if nombre in usados:
+            nombre = f"{nombre} ({_sector_zona(grupo['lat'], grupo['lon'])})"
+        usados.add(nombre)
         zonas.append(
             {
-                "zona": f"Zona {indice}",
+                "zona": nombre,
                 "total": grupo["total"],
                 "abiertos": grupo["abiertos"],
             }
         )
     return zonas
+
+
+def _fecha_hora(valor) -> datetime | None:
+    if valor is None:
+        return None
+    texto = str(valor).strip()
+    for formato in (
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d",
+    ):
+        try:
+            return datetime.strptime(texto[:19], formato)
+        except ValueError:
+            continue
+    return None
+
+
+def _horas_del_dia(filas: list[dict]) -> list[int]:
+    horas = [0] * 24
+    for fila in filas:
+        fecha = _fecha_hora(
+            fila.get("creado_ts") or fila.get("creado_en") or fila.get("fecha")
+        )
+        if fecha is not None and 0 <= fecha.hour <= 23:
+            horas[fecha.hour] += 1
+    return horas
+
+
+def _tiempo_promedio_resolucion(filas: list[dict]) -> float | None:
+    """Promedio en días con timestamps completos, igual que admisha."""
+    valores = []
+    for fila in filas:
+        if fila.get("estado") != "cerrada":
+            continue
+        inicio = _fecha_hora(
+            fila.get("creado_ts") or fila.get("creado_en") or fila.get("fecha")
+        )
+        fin = _fecha_hora(fila.get("cerrado_ts") or fila.get("cerrado_en"))
+        if inicio is None or fin is None or fin < inicio:
+            continue
+        valores.append((fin - inicio).total_seconds() / 86400)
+    return round(sum(valores) / len(valores), 1) if valores else None
 
 
 def construir_panel(filas: list[dict]) -> dict:
@@ -222,14 +313,6 @@ def construir_panel(filas: list[dict]) -> dict:
     pendientes = sum(1 for fila in filas if fila.get("estado") == "pendiente")
     reportes = [serializar_reporte(fila) for fila in filas]
 
-    dias = [
-        dias
-        for reporte in reportes
-        if (dias := _dias_resolucion(reporte["fecha"], reporte["cerrado_en"]))
-        is not None
-    ]
-    tiempo_promedio = round(sum(dias) / len(dias), 1) if dias else None
-
     return {
         "kpis": {
             "total": total,
@@ -237,10 +320,11 @@ def construir_panel(filas: list[dict]) -> dict:
             "en_atencion": en_atencion,
             "cerradas": cerradas,
             "tasa_cierre": round((cerradas / total) * 100, 1) if total else 0,
-            "tiempo_promedio_resolucion": tiempo_promedio,
+            "tiempo_promedio_resolucion": _tiempo_promedio_resolucion(filas),
         },
         "reportes": reportes,
-        "zonas": _zonas_concentracion(reportes),
+        "horas": _horas_del_dia(filas),
+        "zonas": _zonas_concentracion(filas),
     }
 
 

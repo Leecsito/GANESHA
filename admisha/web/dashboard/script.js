@@ -785,12 +785,22 @@ function iniciarMapa() {
     attribution: TILE_ATTRIBUTION,
   }).addTo(mapa);
 
+  const radioCalor = (zoom) =>
+    Math.max(18, Math.min(70, 12 + (Number(zoom) - 10) * 7));
+
   state.heat = crearCapaCalor([], mapa, {
-    radius: 26,
+    radius: radioCalor(mapa.getZoom()),
     blur: 22,
     maxZoom: 17,
-    minOpacity: 0.35,
+    max: 1,
+    minOpacity: 0.45,
     gradient: HEAT_GRADIENT,
+  });
+
+  mapa.on("zoomend", () => {
+    if (state.heat) {
+      state.heat.setOptions({ radius: radioCalor(mapa.getZoom()) });
+    }
   });
 
   if (!state.heat) {
@@ -1236,6 +1246,9 @@ function iniciarGraficos() {
         legend: { display: false },
         tooltip: {
           ...tooltip,
+          position: "nearest",
+          yAlign: "bottom",
+          caretPadding: 18,
           displayColors: true,
           callbacks: {
             label(context) {
@@ -2274,10 +2287,11 @@ function prepararMapaExport() {
       ]),
       mapa,
       {
-        radius: 26,
+        radius: 30,
         blur: 22,
         maxZoom: 17,
-        minOpacity: 0.35,
+        max: 1,
+        minOpacity: 0.45,
         gradient: HEAT_GRADIENT,
       }
     );

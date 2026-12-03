@@ -33,9 +33,10 @@ const PESO_URGENCIA = { alta: 1, media: 0.6, baja: 0.3 };
 const state = {
   kpis: {},
   reportes: [],
+  horas: Array(24).fill(0),
   zonas: [],
   filtros: { desde: "", hasta: "", categoria: "", urgencia: "", estado: "" },
-  rango: "30",
+  rango: "todo",
   peticion: 0,
   exportando: false,
 };
@@ -367,6 +368,20 @@ function iniciarGraficos() {
     },
   });
 
+  charts.horas = new Chart($("chart-horas"), {
+    type: "bar",
+    data: { labels: [], datasets: [] },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true } },
+        y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: "#EEF2F7" } },
+      },
+    },
+  });
+
   charts.categoria = new Chart($("chart-categoria"), {
     type: "doughnut",
     data: { labels: [], datasets: [] },
@@ -374,7 +389,10 @@ function iniciarGraficos() {
       responsive: true,
       maintainAspectRatio: false,
       cutout: "60%",
-      plugins: { legend: { position: "bottom" } },
+      plugins: {
+        legend: { display: false },
+        tooltip: { position: "nearest", yAlign: "bottom", caretPadding: 18 },
+      },
     },
   });
 
@@ -396,6 +414,10 @@ function iniciarGraficos() {
 /* =========================================================
    Mapa de calor
    ========================================================= */
+function radioCalor(zoom) {
+  return Math.max(18, Math.min(70, 12 + (Number(zoom) - 10) * 7));
+}
+
 function iniciarMapa() {
   if (typeof L === "undefined" || typeof L.heatLayer !== "function") return;
   heatMap = L.map("heat-map", {
@@ -411,12 +433,17 @@ function iniciarMapa() {
   }).addTo(heatMap);
 
   heatLayer = L.heatLayer([], {
-    radius: 28,
+    radius: radioCalor(heatMap.getZoom()),
     blur: 22,
     maxZoom: 17,
-    minOpacity: 0.35,
+    max: 1,
+    minOpacity: 0.45,
     gradient: HEAT_GRADIENT,
   }).addTo(heatMap);
+
+  heatMap.on("zoomend", () => {
+    if (heatLayer) heatLayer.setOptions({ radius: radioCalor(heatMap.getZoom()) });
+  });
 
   $("centrar-mapa").addEventListener("click", () => {
     heatMap.setView(CENTRO_RIOBAMBA, ZOOM_RIOBAMBA);
@@ -511,13 +538,73 @@ function pintarCategoria() {
     },
   ];
   chart.update();
+
+  const total = filas.reduce((acumulado, fila) => acumulado + fila.total, 0);
+  const centro = $("donut-total");
+  if (centro) centro.textContent = String(total);
+  const leyenda = $("categoria-leyenda");
+  if (leyenda) {
+    leyenda.replaceChildren();
+    filas.forEach((fila, indice) => {
+      const item = document.createElement("li");
+      const punto = document.createElement("i");
+      punto.style.background = CATEGORY_COLORS[indice % CATEGORY_COLORS.length];
+      item.append(
+        punto,
+        crearElemento("span", "", fila.nombre),
+        crearElemento("strong", "", String(fila.total))
+      );
+      leyenda.append(item);
+    });
+  }
+}
+
+function pintarHoras() {
+  const chart = charts.horas;
+  if (!chart) return;
+  const valores = Array.isArray(state.horas) && state.horas.length === 24
+    ? state.horas.map((valor) => Number(valor) || 0)
+    : Array(24).fill(0);
+  const total = valores.reduce((acumulado, valor) => acumulado + valor, 0);
+  const maximo = Math.max(...valores);
+  const pico = maximo > 0 ? valores.indexOf(maximo) : -1;
+  vacio(chart.canvas, total === 0);
+  chart.data.labels = Array.from({ length: 24 }, (_, hora) =>
+    `${String(hora).padStart(2, "0")}:00`
+  );
+  chart.data.datasets = [
+    {
+      data: valores,
+      backgroundColor: valores.map((_valor, indice) =>
+        indice === pico ? "#C23E73" : "rgba(134, 57, 110, 0.55)"
+      ),
+      borderRadius: 3,
+      maxBarThickness: 18,
+    },
+  ];
+  chart.update();
+  const badge = $("pico-hora");
+  if (badge) {
+    badge.hidden = pico < 0;
+    badge.textContent = pico < 0 ? "" : `Pico ${String(pico).padStart(2, "0")}:00 · ${maximo}`;
+  }
 }
 
 function pintarTopSubcategorias() {
   const contenedor = $("top-subcategorias");
   if (!contenedor) return;
   contenedor.replaceChildren();
-  const filas = agrupar(state.reportes, "subcategoria").slice(0, 5);
+  const mapa = new Map();
+  state.reportes.forEach((reporte) => {
+    const nombre = reporte.subcategoria || "Sin dato";
+    const fila = mapa.get(nombre) || { nombre, total: 0, abiertos: 0 };
+    fila.total += 1;
+    if (reporte.estado !== "cerrada") fila.abiertos += 1;
+    mapa.set(nombre, fila);
+  });
+  const filas = [...mapa.values()]
+    .sort((a, b) => b.total - a.total || a.nombre.localeCompare(b.nombre, "es"))
+    .slice(0, 5);
   if (!filas.length) {
     contenedor.append(crearElemento("li", "empty-state", "Sin datos para este filtro."));
     return;
@@ -534,7 +621,7 @@ function pintarTopSubcategorias() {
       crearElemento(
         "span",
         "rank-meta",
-        `${((fila.total / total) * 100).toFixed(1)} % del total`
+        `${((fila.total / total) * 100).toFixed(1)} % del total · ${fila.abiertos} abiertos`
       )
     );
     const barra = crearElemento("span", "rank-bar");
@@ -637,6 +724,7 @@ function render() {
   pintarKpis();
   pintarMapa();
   pintarTendencia();
+  pintarHoras();
   pintarCategoria();
   pintarTopSubcategorias();
   pintarZonas();
@@ -669,6 +757,9 @@ async function cargar() {
     if (numero !== state.peticion) return;
     state.kpis = data.kpis || {};
     state.reportes = Array.isArray(data.reportes) ? data.reportes : [];
+    state.horas = Array.isArray(data.horas) && data.horas.length === 24
+      ? data.horas
+      : Array(24).fill(0);
     state.zonas = Array.isArray(data.zonas) ? data.zonas : [];
     render();
     const total = Number(state.kpis.total || 0);
@@ -845,10 +936,11 @@ async function prepararExportacion() {
         PESO_URGENCIA[punto.urgencia] || 0.4,
       ]),
       {
-        radius: 24,
+        radius: 30,
         blur: 20,
         maxZoom: 17,
-        minOpacity: 0.35,
+        max: 1,
+        minOpacity: 0.45,
         gradient: HEAT_GRADIENT,
       }
     ).addTo(exportMap);
@@ -873,10 +965,18 @@ async function prepararExportacion() {
     exportMap.invalidateSize();
   }
 
+  const abiertosPorSub = new Map();
+  state.reportes.forEach((reporte) => {
+    if (reporte.estado !== "cerrada") {
+      const nombre = reporte.subcategoria || "Sin dato";
+      abiertosPorSub.set(nombre, (abiertosPorSub.get(nombre) || 0) + 1);
+    }
+  });
   const top = agrupar(state.reportes, "subcategoria").slice(0, 5);
   const zonas = state.zonas;
   const categorias = agrupar(state.reportes, "categoria");
   const tendencia = construirTendencia(state.reportes);
+  const horas = Array.isArray(state.horas) ? state.horas : Array(24).fill(0);
   const urgencia = datosUrgencia();
   const embudo = datosEmbudo();
   const totalEmbudo = Math.max(1, embudo[0].valor);
@@ -886,11 +986,16 @@ async function prepararExportacion() {
   if (!top.length) {
     listaTop.append(crearElemento("li", "empty-state", "Sin datos."));
   }
+  const totalTop = Math.max(1, Number(state.kpis.total || 0));
   top.forEach((fila) => {
     const item = document.createElement("li");
     item.append(
       crearElemento("span", "rank-title", fila.nombre),
-      crearElemento("strong", "", String(fila.total))
+      crearElemento(
+        "strong",
+        "",
+        `${((fila.total / totalTop) * 100).toFixed(1)} % · ${abiertosPorSub.get(fila.nombre) || 0} abiertos`
+      )
     );
     listaTop.append(item);
   });
@@ -967,17 +1072,55 @@ async function prepararExportacion() {
       plugins: {
         legend: {
           position: "bottom",
-          labels: { font: { size: 7 }, boxWidth: 8 },
+          labels: { font: { size: 11 }, boxWidth: 9 },
         },
       },
       scales: {
         x: {
           grid: { display: false },
-          ticks: { font: { size: 6.5 }, maxRotation: 0, autoSkip: true },
+          ticks: { font: { size: 11 }, maxRotation: 0, autoSkip: true },
         },
         y: {
           beginAtZero: true,
-          ticks: { font: { size: 6.5 }, precision: 0, maxTicksLimit: 4 },
+          ticks: { font: { size: 11 }, precision: 0, maxTicksLimit: 4 },
+          grid: { color: "#EEF2F7" },
+        },
+      },
+    },
+  });
+
+  crearGraficoExport("export-chart-horas", {
+    type: "bar",
+    data: {
+      labels: Array.from({ length: 24 }, (_, hora) =>
+        `${String(hora).padStart(2, "0")}:00`
+      ),
+      datasets: [
+        {
+          data: horas,
+          backgroundColor: horas.map((valor) =>
+            valor === Math.max(...horas) && valor > 0
+              ? "#C23E73"
+              : "rgba(134, 57, 110, 0.55)"
+          ),
+          borderRadius: 2,
+          maxBarThickness: 14,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { font: { size: 11 }, maxRotation: 0, autoSkip: true },
+        },
+        y: {
+          beginAtZero: true,
+          ticks: { font: { size: 11 }, precision: 0, maxTicksLimit: 4 },
           grid: { color: "#EEF2F7" },
         },
       },
@@ -1006,7 +1149,7 @@ async function prepararExportacion() {
       plugins: {
         legend: {
           position: "bottom",
-          labels: { font: { size: 6.5 }, boxWidth: 7 },
+          labels: { font: { size: 11 }, boxWidth: 9 },
         },
       },
     },
@@ -1035,10 +1178,10 @@ async function prepararExportacion() {
       animation: false,
       plugins: { legend: { display: false } },
       scales: {
-        x: { grid: { display: false }, ticks: { font: { size: 7 } } },
+        x: { grid: { display: false }, ticks: { font: { size: 11 } } },
         y: {
           beginAtZero: true,
-          ticks: { font: { size: 7 }, precision: 0, maxTicksLimit: 4 },
+          ticks: { font: { size: 11 }, precision: 0, maxTicksLimit: 4 },
           grid: { color: "#EEF2F7" },
         },
       },
@@ -1176,6 +1319,6 @@ $("limpiar-filtros").addEventListener("click", limpiarFiltros);
 
 iniciarGraficos();
 iniciarMapa();
-aplicarRango("30");
+aplicarRango("todo");
 cargarCatalogo();
 cargar();

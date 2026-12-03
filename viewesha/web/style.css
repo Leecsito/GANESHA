@@ -1108,3 +1108,273 @@ a { color: inherit; }
   .public-logo,
   .lava span { animation: none; }
 }
+
+/* =========================================================
+   Paridad con el dashboard administrativo (modo público)
+   ========================================================= */
+.public-main {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  width: min(1560px, calc(100% - 32px));
+}
+
+.hero {
+  grid-column: 1 / -1;
+}
+
+.kpi-grid {
+  grid-column: 2;
+  grid-row: 2;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin-top: 0;
+}
+
+.panel-filters {
+  grid-column: 1;
+  grid-row: 2 / span 2;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  position: sticky;
+  top: 18px;
+}
+
+.panel-filters .filter-actions {
+  grid-column: auto;
+  flex-wrap: wrap;
+}
+
+.public-grid {
+  grid-column: 2;
+  grid-row: 3;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-areas:
+    "map map map"
+    "trend trend hours"
+    "category top zones"
+    "state urgency urgency";
+  align-items: stretch;
+}
+
+.panel-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.map-card-public { grid-area: map; }
+.chart-trend { grid-area: trend; }
+.chart-hours { grid-area: hours; }
+.chart-category { grid-area: category; }
+.chart-top { grid-area: top; }
+.chart-zones { grid-area: zones; }
+.chart-state { grid-area: state; }
+.chart-urgency { grid-area: urgency; }
+
+.chart-trend .chart-box { flex: 1; height: auto; min-height: 260px; }
+.chart-hours .chart-box,
+.chart-urgency .chart-box { flex: 1; height: auto; min-height: 210px; }
+
+.peak-badge {
+  align-self: flex-start;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #FFF0F8;
+  color: var(--public-blue);
+  font-size: 10.5px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.donut-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(150px, .85fr);
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+}
+
+.donut-box {
+  position: relative;
+  min-height: 210px;
+}
+
+.donut-center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+.donut-center strong {
+  color: var(--public-navy);
+  font-size: 28px;
+  line-height: 1;
+}
+
+.donut-center span {
+  color: var(--public-muted);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.donut-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.donut-legend li {
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  color: #4E3B59;
+  font-size: 10.5px;
+}
+
+.donut-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.donut-legend strong {
+  color: var(--public-navy);
+  font-size: 10.5px;
+}
+
+.rank-item {
+  align-items: center;
+}
+
+.rank-title {
+  white-space: normal;
+}
+
+@media (max-width: 1180px) {
+  .public-main { grid-template-columns: 250px minmax(0, 1fr); }
+  .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 900px) {
+  .public-main { display: block; }
+  .panel-filters { position: static; margin: 14px 0; }
+  .public-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "map map"
+      "trend trend"
+      "hours category"
+      "top zones"
+      "state urgency";
+  }
+}
+
+@media (max-width: 620px) {
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .public-grid {
+    grid-template-columns: 1fr;
+    grid-template-areas: "map" "trend" "hours" "category" "top" "zones" "state" "urgency";
+  }
+  .donut-layout { grid-template-columns: 1fr; }
+}
+
+/* Exportación: dos páginas llenas, grilla 3x2 y textos legibles */
+.export-page {
+  padding: 28px 30px 20px;
+  font-size: 11px;
+}
+
+.export-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  margin-top: 10px;
+}
+
+.export-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 9px;
+  border: 1px solid var(--public-line);
+  border-radius: 8px;
+  background: #FFF8FC;
+}
+
+.export-card canvas {
+  flex: 1;
+  min-height: 0;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.export-card-head h2 {
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.export-card-head span,
+.export-card-head {
+  font-size: 11px;
+}
+
+.export-rankings {
+  gap: 8px;
+}
+
+.export-rank-block {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.export-rank-block + .export-rank-block {
+  padding-top: 7px;
+  border-top: 1px solid #F1DCEA;
+}
+
+.export-list {
+  flex: 1;
+  min-height: 0;
+  font-size: 11px;
+}
+
+.export-list li {
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.export-kpi span { font-size: 10px; }
+.export-kpi strong { font-size: 18px; }
+.export-filters { font-size: 11px; }
+.export-footer { font-size: 10.5px; }
+
+.export-map-card {
+  padding: 10px;
+}
+
+.export-map {
+  flex: 1;
+  min-height: 0;
+}
+
+.export-chart,
+.export-card canvas {
+  min-height: 0;
+}
