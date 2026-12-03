@@ -34,6 +34,7 @@ def logo_ganesha():
     return FileResponse(BASE_DIR / "ganesha.svg", media_type="image/svg+xml")
 
 LIMITE_INTENTOS = 8
+LIMITE_INSIGHT = 30
 VENTANA_SEGUNDOS = 600
 GRID_ZONA = 0.0045
 _intentos: dict[str, list[float]] = {}
@@ -58,7 +59,7 @@ def _permitir_insight(ip: str) -> bool:
             for marca in _insight_intentos.get(ip, [])
             if ahora - marca < VENTANA_SEGUNDOS
         ]
-        if len(marcas) >= LIMITE_INTENTOS:
+        if len(marcas) >= LIMITE_INSIGHT:
             _insight_intentos[ip] = marcas
             return False
         marcas.append(ahora)

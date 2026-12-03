@@ -414,6 +414,36 @@ function iniciarGraficos() {
 /* =========================================================
    Mapa de calor
    ========================================================= */
+function crearCapaCalor(puntos, mapa, opciones) {
+  if (!mapa || typeof L === "undefined" || typeof L.heatLayer !== "function") {
+    return null;
+  }
+  const getContextOriginal = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (tipo, contexto) {
+    if (
+      tipo === "2d" &&
+      this.classList &&
+      this.classList.contains("leaflet-heatmap-layer")
+    ) {
+      return getContextOriginal.call(this, tipo, {
+        ...(contexto || {}),
+        willReadFrequently: true,
+      });
+    }
+    return getContextOriginal.call(this, tipo, contexto);
+  };
+  try {
+    return L.heatLayer(puntos, opciones).addTo(mapa);
+  } finally {
+    HTMLCanvasElement.prototype.getContext = getContextOriginal;
+  }
+}
+
+function mapaConTamano(mapa) {
+  const contenedor = mapa && mapa.getContainer ? mapa.getContainer() : null;
+  return !!contenedor && contenedor.clientWidth > 0 && contenedor.clientHeight > 0;
+}
+
 function radioCalor(zoom) {
   return Math.max(18, Math.min(70, 12 + (Number(zoom) - 10) * 7));
 }
@@ -432,14 +462,14 @@ function iniciarMapa() {
     attribution: TILE_ATTRIBUTION,
   }).addTo(heatMap);
 
-  heatLayer = L.heatLayer([], {
+  heatLayer = crearCapaCalor([], heatMap, {
     radius: radioCalor(heatMap.getZoom()),
     blur: 22,
     maxZoom: 17,
     max: 1,
     minOpacity: 0.45,
     gradient: HEAT_GRADIENT,
-  }).addTo(heatMap);
+  });
 
   heatMap.on("zoomend", () => {
     if (heatLayer) heatLayer.setOptions({ radius: radioCalor(heatMap.getZoom()) });
@@ -450,7 +480,7 @@ function iniciarMapa() {
   });
 
   const reajustarMapa = () => {
-    if (!heatMap) return;
+    if (!heatMap || !mapaConTamano(heatMap)) return;
     heatMap.invalidateSize({ pan: false });
     if (heatLayer) heatLayer.redraw();
   };
@@ -492,6 +522,7 @@ function pintarMapa() {
     heatMap.fitBounds(limites.pad(0.18), { maxZoom: 14 });
   }
   setTimeout(() => {
+    if (!mapaConTamano(heatMap)) return;
     heatMap.invalidateSize({ pan: false });
     heatLayer.redraw();
   }, 0);
@@ -943,12 +974,13 @@ async function prepararExportacion() {
       maxZoom: 19,
       crossOrigin: true,
     }).addTo(exportMap);
-    const capaExport = L.heatLayer(
+    const capaExport = crearCapaCalor(
       puntos.map((punto) => [
         Number(punto.lat),
         Number(punto.lon),
         PESO_URGENCIA[punto.urgencia] || 0.4,
       ]),
+      exportMap,
       {
         radius: 30,
         blur: 20,
@@ -957,7 +989,7 @@ async function prepararExportacion() {
         minOpacity: 0.45,
         gradient: HEAT_GRADIENT,
       }
-    ).addTo(exportMap);
+    );
     if (puntos.length) {
       const limites = L.latLngBounds(
         puntos.map((punto) => [Number(punto.lat), Number(punto.lon)])
@@ -976,12 +1008,15 @@ async function prepararExportacion() {
       tiles.once("load", terminar);
       setTimeout(terminar, 1600);
     });
-    exportMap.invalidateSize({ pan: false });
-    capaExport.redraw();
-    setTimeout(() => {
+    if (mapaConTamano(exportMap)) {
       exportMap.invalidateSize({ pan: false });
       capaExport.redraw();
-    }, 120);
+      setTimeout(() => {
+        if (!mapaConTamano(exportMap)) return;
+        exportMap.invalidateSize({ pan: false });
+        capaExport.redraw();
+      }, 120);
+    }
   }
 
   const abiertosPorSub = new Map();

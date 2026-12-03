@@ -285,7 +285,7 @@ function iniciar(sesion) {
   window.addEventListener(
     "resize",
     debounce(() => {
-      if (state.map) {
+      if (state.map && mapaConTamano(state.map)) {
         state.map.invalidateSize({ pan: false });
         if (state.heat) state.heat.redraw();
       }
@@ -769,6 +769,11 @@ function crearCapaCalor(puntos, mapa, opciones) {
   }
 }
 
+function mapaConTamano(mapa) {
+  const contenedor = mapa && mapa.getContainer ? mapa.getContainer() : null;
+  return !!contenedor && contenedor.clientWidth > 0 && contenedor.clientHeight > 0;
+}
+
 function iniciarMapa() {
   if (typeof L === "undefined") {
     const aviso = el("dash-map-empty");
@@ -814,7 +819,7 @@ function iniciarMapa() {
 
   state.map = mapa;
   const reajustarMapa = () => {
-    if (!state.map) return;
+    if (!state.map || !mapaConTamano(state.map)) return;
     state.map.invalidateSize({ pan: false });
     if (state.heat) state.heat.redraw();
   };
