@@ -285,7 +285,10 @@ function iniciar(sesion) {
   window.addEventListener(
     "resize",
     debounce(() => {
-      if (state.map) state.map.invalidateSize();
+      if (state.map) {
+        state.map.invalidateSize({ pan: false });
+        if (state.heat) state.heat.redraw();
+      }
     }, 180)
   );
 }
@@ -810,7 +813,16 @@ function iniciarMapa() {
   }
 
   state.map = mapa;
-  setTimeout(() => mapa.invalidateSize(), 180);
+  const reajustarMapa = () => {
+    if (!state.map) return;
+    state.map.invalidateSize({ pan: false });
+    if (state.heat) state.heat.redraw();
+  };
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(reajustarMapa).observe(mapa.getContainer());
+  }
+  setTimeout(reajustarMapa, 180);
+  setTimeout(reajustarMapa, 500);
 }
 
 function actualizarMapa() {
@@ -828,6 +840,10 @@ function actualizarMapa() {
   const aviso = el("dash-map-empty");
   aviso.hidden = puntos.length > 0;
   if (!puntos.length) aviso.textContent = "Sin datos para este filtro";
+  setTimeout(() => {
+    if (state.map) state.map.invalidateSize({ pan: false });
+    if (state.heat) state.heat.redraw();
+  }, 0);
 }
 
 function centrarMapa() {
@@ -2279,7 +2295,7 @@ function prepararMapaExport() {
       mapa.fitBounds(RIOBAMBA_BOUNDS, { animate: false });
     }
 
-    crearCapaCalor(
+    const capaCalor = crearCapaCalor(
       puntos.map((punto) => [
         punto.lat,
         punto.lon,
@@ -2301,7 +2317,8 @@ function prepararMapaExport() {
     const terminar = () => {
       if (listo) return;
       listo = true;
-      mapa.invalidateSize(false);
+      mapa.invalidateSize({ pan: false });
+      if (capaCalor) capaCalor.redraw();
       setTimeout(() => resolve(mapa), 350);
     };
     const finalizar = () => {
@@ -2321,7 +2338,10 @@ function prepararMapaExport() {
     tiles.once("load", () => setTimeout(finalizar, 150));
     setTimeout(finalizar, 600);
     setTimeout(terminar, 8000);
-    setTimeout(() => mapa.invalidateSize(false), 80);
+    setTimeout(() => {
+      mapa.invalidateSize({ pan: false });
+      if (capaCalor) capaCalor.redraw();
+    }, 80);
   });
 }
 

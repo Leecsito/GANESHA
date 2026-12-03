@@ -449,7 +449,17 @@ function iniciarMapa() {
     heatMap.setView(CENTRO_RIOBAMBA, ZOOM_RIOBAMBA);
   });
 
-  window.addEventListener("resize", () => heatMap.invalidateSize());
+  const reajustarMapa = () => {
+    if (!heatMap) return;
+    heatMap.invalidateSize({ pan: false });
+    if (heatLayer) heatLayer.redraw();
+  };
+  window.addEventListener("resize", reajustarMapa);
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(reajustarMapa).observe(heatMap.getContainer());
+  }
+  setTimeout(reajustarMapa, 0);
+  setTimeout(reajustarMapa, 300);
 }
 
 function pintarMapa() {
@@ -481,6 +491,10 @@ function pintarMapa() {
   if (limites.isValid()) {
     heatMap.fitBounds(limites.pad(0.18), { maxZoom: 14 });
   }
+  setTimeout(() => {
+    heatMap.invalidateSize({ pan: false });
+    heatLayer.redraw();
+  }, 0);
 }
 
 /* =========================================================
@@ -929,7 +943,7 @@ async function prepararExportacion() {
       maxZoom: 19,
       crossOrigin: true,
     }).addTo(exportMap);
-    L.heatLayer(
+    const capaExport = L.heatLayer(
       puntos.map((punto) => [
         Number(punto.lat),
         Number(punto.lon),
@@ -962,7 +976,12 @@ async function prepararExportacion() {
       tiles.once("load", terminar);
       setTimeout(terminar, 1600);
     });
-    exportMap.invalidateSize();
+    exportMap.invalidateSize({ pan: false });
+    capaExport.redraw();
+    setTimeout(() => {
+      exportMap.invalidateSize({ pan: false });
+      capaExport.redraw();
+    }, 120);
   }
 
   const abiertosPorSub = new Map();
