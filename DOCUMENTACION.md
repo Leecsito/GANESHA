@@ -268,6 +268,7 @@ Entrada
 | `correo_valido(valor)` | Valida un correo con una expresión regular básica y lo pasa a minúsculas |
 | `normalizar_texto(texto)` | Pasa a minúsculas, elimina tildes, signos y espacios redundantes |
 | `cedula_valida(valor)` | Valida módulo 10, provincia 01-24, tercer dígito &lt; 6 y verificador; devuelve los 10 dígitos |
+| `cedula_en_texto(texto)` | Busca una secuencia de exactamente 10 dígitos dentro de una frase y devuelve la cédula si pasa módulo 10; evita mezclar teléfonos u otros números |
 | `riesgo_valido(valor)` / `riesgo_contexto_valido(valor)` | Normaliza `si`/`no` y conserva `no_determinado` |
 | `inferir_riesgo(texto)` / `inferir_bloqueo(texto)` | Deduce peligro/bloqueo desde frases explícitas cuando el modelo no los extrae |
 | `evaluar_urgencia(base, datos, forzar_alta)` | Base de subcategoría; peligro = alta; vulnerables/varios/bloqueo = al menos media; nunca rebaja |
@@ -962,6 +963,7 @@ El chat vive en `ganesha/web/index.html`, `ganesha/web/style.css` y `ganesha/web
 21. **Documentos de identidad siempre rechazados:** aunque el modelo diga que la imagen es relacionada, `contiene_documento = TRUE` obliga a rechazarla, borrar el archivo y no vincularla. También se rechazan contenido inapropiado e imágenes no relacionadas.
 22. **La IA describe, el backend decide:** `probabilidad_relacion` es informativa y no está calibrada; la aceptación usa reglas deterministas (`relacionada`, `contiene_documento`, `contenido_inapropiado`). La descripción de visión no reemplaza la descripción ciudadana.
 23. **Descripción de visión solo en admisha:** `descripcion_ia` vive en `reportes_adjuntos` y solo la devuelve el detalle administrativo autenticado. No se copia a `reportes.descripcion`, no viaja en `Datos` ni se muestra en el chat o en `viewesha`.
+24. **Reintento de cédula y nombre:** un intento inválido no cancela el reporte. Al alcanzar el límite, el contador se reinicia y el chat vuelve a pedir el dato; una cédula válida escrita después de una cancelación antigua reabre el flujo. `cedula_en_texto()` extrae solo secuencias de exactamente 10 dígitos y las valida con módulo 10. La cancelación definitiva queda para descripciones que no aportan información tras varios intentos.
 
 ---
 
@@ -1292,7 +1294,7 @@ http://127.0.0.1:8002/docs
 5. El chat pide cédula y nombre completo si no los tiene. La cédula se valida localmente; si ya existe, se reutiliza el ciudadano. Teléfono y correo son opcionales.
 6. Cuando el contexto esté completo, el backend calcula urgencia, redacta la descripción y guarda. Aparecerá `✓ Reporte #N registrado` junto con la tarjeta del código de seguimiento; si hay ambigüedad u “Otros”, pedirá una confirmación breve antes.
 7. Guardar el código de seguimiento y usarlo en `http://127.0.0.1:8002/consulta/` junto con los últimos 4 dígitos de la cédula.
-8. Usar `Limpiar chat` para reiniciar conversación, estado y mapa.
+8. Usar `Nuevo reporte` para reiniciar conversación, estado y mapa.
 9. Opcional: adjuntar una foto con el botón de cámara o **Elegir archivo**. La foto se analiza antes de guardar; si es aceptada, aparece como evidencia en `admisha`. No incluir documentos de identidad, placas legibles ni rostros.
 
 > [!NOTE]
@@ -1371,7 +1373,7 @@ curl -X POST http://127.0.0.1:8000/chat \
 5. **Rate limiting limitado:** `viewesha` limita los intentos de "Mi reporte" (8 por IP cada 10 minutos, en memoria); audio y foto limitan 10 archivos por IP cada hora, también en memoria; el chat y los endpoints administrativos no tienen límite de peticiones.
 6. **Sin logs ni auditoría:** no se registran peticiones ni errores. Las tablas nuevas sí tienen marcas de tiempo (`creado_en`, `cambiado_en`), pero no existe logging de aplicación ni auditoría de accesos.
 7. **Sin migraciones ni ORM:** el esquema se creó manualmente y ahora está versionado en `db/schema.sql`; no hay herramienta de migraciones (Alembic/Flyway) ni ORM.
-8. **Pruebas automatizadas:** `tests/` usa `unittest` y simula Ollama/PostgreSQL para cubrir clasificación, urgencia, preguntas, emergencias, "Otros", guardado, generación del código de seguimiento y privacidad de `viewesha`. `tests/test_audio.py` cubre tamaño, duración, formato, falta de voz, temporal, rate limit y contrato del endpoint. `tests/test_imagenes.py` cubre normalización con Pillow, límites, rate limit, borrado solo temporal, rechazo de documentos, análisis una sola vez y que `descripcion_ia` no salga del detalle administrativo. `tests/test_viewesha_privacidad.py` verifica las 8 claves de `reportes`, fechas sin hora, coordenadas a 3 decimales, zonas con mínimo 3 reportes y ausencia de campos personales. La suite completa suma **61 pruebas**. La validación manual de los 21 casos está en `INFORME_FINAL.md`; la prueba real con Ollama depende de que el servicio esté corriendo.
+8. **Pruebas automatizadas:** `tests/` usa `unittest` y simula Ollama/PostgreSQL para cubrir clasificación, urgencia, preguntas, emergencias, "Otros", guardado, generación del código de seguimiento y privacidad de `viewesha`. `tests/test_audio.py` cubre tamaño, duración, formato, falta de voz, temporal, rate limit y contrato del endpoint. `tests/test_imagenes.py` cubre normalización con Pillow, límites, rate limit, borrado solo temporal, rechazo de documentos, análisis una sola vez y que `descripcion_ia` no salga del detalle administrativo. `tests/test_viewesha_privacidad.py` verifica las 8 claves de `reportes`, fechas sin hora, coordenadas a 3 decimales, zonas con mínimo 3 reportes y ausencia de campos personales. `tests/test_flujo_chat.py` incluye el reintento de cédula inválida y la recuperación de un flujo cancelado con una cédula válida. La suite completa suma **63 pruebas**. La validación manual de los 21 casos está en `INFORME_FINAL.md`; la prueba real con Ollama depende de que el servicio esté corriendo.
 9. **Estado duplicado en el cliente:** `history` y `datos` viven solo en memoria; recargar la página pierde todo. Si se requiere continuidad, habría que persistir el estado o la sesión.
 10. **Marcador de protocolo:** `mensajes_persona_actual()` corta en cualquier mensaje del asistente que contenga `"Reporte registrado"`, no solo al inicio. Si se cambia el cierre, debe conservarse esa subcadena o actualizarse el frontend y el backend a la vez.
 11. **Latencia de dos llamadas:** cada turno puede hacer una extracción y una redacción. Si la redacción no cumple las validaciones, se usa la pregunta determinista y no se duplica la espera con una tercera llamada.

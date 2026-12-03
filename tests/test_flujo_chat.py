@@ -353,6 +353,33 @@ class FlujoChatTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resultado["reporte_guardado"]["subcategoria"], "Bache")
         self.assertIn("descripcion", resultado["reporte_guardado"])
 
+    async def test_cedula_invalida_no_cancela_el_flujo(self):
+        datos = main.datos_vacios()
+        datos["pregunta_pendiente"] = "cedula"
+        datos["intentos"] = {"cedula": 2}
+        for _ in range(4):
+            datos = main.actualizar_pendientes(
+                dict(datos), dict(datos), "0654321987"
+            )
+        self.assertNotEqual(datos.get("estado_flujo"), "cancelado")
+        self.assertEqual(datos.get("pregunta_pendiente"), "cedula")
+        self.assertEqual((datos.get("intentos") or {}).get("cedula"), 0)
+
+    async def test_cedula_valida_recupera_flujo_cancelado(self):
+        ColaFalsa.contenido = [{}]
+        self.guardado = None
+        datos = estado_completo()
+        datos["cedula"] = None
+        datos["estado_flujo"] = "cancelado"
+        datos["pregunta_pendiente"] = "cedula"
+        datos["intentos"] = {"cedula": 3}
+        mensajes = [{"role": "assistant", "content": "Hola."}]
+        resultado = await self.ejecutar_turno(
+            mensajes, datos, "esta es mi cedula 0606013761"
+        )
+        self.assertTrue(resultado["guardado"])
+        self.assertEqual(self.guardado["cedula"], "0606013761")
+
     async def test_chat_duda_no_guarda(self):
         ColaFalsa.contenido = [{}]
         datos = estado_completo()

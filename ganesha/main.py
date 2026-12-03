@@ -663,6 +663,15 @@ def cedula_valida(valor) -> str | None:
     return digitos if verificador == int(digitos[9]) else None
 
 
+def cedula_en_texto(texto: str) -> str | None:
+    """Busca una cédula válida dentro de una frase sin mezclar otros números."""
+    for candidato in re.findall(r"(?<!\d)\d{10}(?!\d)", texto or ""):
+        valida = cedula_valida(candidato)
+        if valida:
+            return valida
+    return None
+
+
 def normalizar_texto(texto: str) -> str:
     """Normaliza texto para comparar categorías, urgencias y repeticiones."""
     texto = unicodedata.normalize("NFKD", texto.lower())
@@ -2248,7 +2257,11 @@ def combinar_estado(
 
     cedula_nueva = cedula_valida(extraido.get("cedula"))
     if pendiente == "cedula" and not no_sabe:
-        cedula_nueva = cedula_valida(texto_usuario) or cedula_nueva
+        cedula_nueva = (
+            cedula_valida(texto_usuario)
+            or cedula_en_texto(texto_usuario)
+            or cedula_nueva
+        )
     if not cedula_nueva:
         coincidencia = re.search(r"\b\d{10}\b", texto_usuario or "")
         if coincidencia:
@@ -2466,7 +2479,14 @@ def actualizar_pendientes(
         elif pendiente in ("desde_cuando", "afectados", "grupos_vulnerables", "solicitud", "ubicacion"):
             datos[pendiente] = "no precisado"
         elif pendiente in ("cedula", "nombre"):
-            datos["estado_flujo"] = "cancelado"
+            # El dato es obligatorio, pero un intento inválido no debe cerrar
+            # el reporte: se reinicia el contador y se vuelve a preguntar.
+            intentos[pendiente] = 0
+            datos["pregunta_pendiente"] = pendiente
+            if pendiente not in preguntados:
+                preguntados.append(pendiente)
+            datos["campos_preguntados"] = preguntados
+            return datos
         elif pendiente == "descripcion":
             if intentos[pendiente] >= 3:
                 datos["estado_flujo"] = "cancelado"
@@ -3005,17 +3025,17 @@ def mensaje_cancelado(datos: dict) -> str:
     """Explica por qué no se puede continuar sin identificación."""
     if not datos.get("cedula"):
         return (
-            "Sin una cédula válida no puedo registrar el reporte. Si quieres "
-            "intentarlo de nuevo, usa Limpiar chat."
+            "Sin una cédula válida no puedo registrar el reporte. Escribe una "
+            "cédula válida o usa Nuevo reporte para reiniciar."
         )
     if not nombre_completo(datos.get("nombre")):
         return (
-            "Sin tu nombre completo no puedo registrar el reporte. Si quieres "
-            "intentarlo de nuevo, usa Limpiar chat."
+            "Sin tu nombre completo no puedo registrar el reporte. Escribe tu "
+            "nombre completo o usa Nuevo reporte para reiniciar."
         )
     return (
         "No puedo continuar con este reporte. Si quieres empezar de nuevo, "
-        "usa Limpiar chat."
+        "usa Nuevo reporte."
     )
 
 
@@ -4412,7 +4432,17 @@ async def chat(body: ChatRequest):
         previos["estado_flujo"] = "fuera_de_alcance"
         return responder(MENSAJE_FUERA_ALCANCE, previos)
     if previos["estado_flujo"] == "cancelado":
-        return responder(mensaje_cancelado(previos), previos)
+        # Recuperación explícita: una cédula válida reabre el flujo aunque
+        # versiones anteriores lo hubieran marcado como cancelado.
+        cedula_rescate = cedula_en_texto(texto_usuario)
+        if not cedula_rescate:
+            return responder(mensaje_cancelado(previos), previos)
+        previos["cedula"] = cedula_rescate
+        previos["estado_flujo"] = "preguntando"
+        previos["pregunta_pendiente"] = None
+        intentos_previos = dict(previos.get("intentos") or {})
+        intentos_previos["cedula"] = 0
+        previos["intentos"] = intentos_previos
 
     tipo_emergencia = (
         None if es_evento_mapa else detectar_emergencia(texto_usuario)
