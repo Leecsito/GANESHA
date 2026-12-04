@@ -1589,6 +1589,23 @@ El backend administrativo usa `reportes`, `ciudadanos`, `subcategorias`, `catego
 
 ---
 
+## 14. Documentos de entrega y evidencia
+
+| Documento | Contenido |
+|---|---|
+| `README.md` | Qué es GANESHA, las tres apps y puertos, requisitos, instalación paso a paso, credenciales, URLs, pruebas y errores comunes |
+| `MODELOS.md` | Nombre, digest, tamaño, parámetros reales, tareas, medición de los 21 casos y demostración de inferencia local |
+| `DATOS.md` | Procedencia del catálogo y seeds sintéticos, estado de la base local, datos personales reales detectados y reglas de exposición |
+| `DEFENSA.md` | Flujo de `POST /chat`, tablas y relaciones, 30 preguntas probables y debilidades con plan de escalamiento |
+| `INFORME_FINAL.md` | Resultado histórico de las fases 1-4 y validación de los 21 casos |
+| `DOCUMENTACION.md` | Arquitectura, API, esquema, operación y mantenimiento |
+
+`requirements.txt` fija las dependencias directas a las versiones instaladas y verificadas: FastAPI 0.165.0, Uvicorn 0.54.0, HTTPX 0.28.1, psycopg 3.3.9, python-dotenv 1.2.4, websockets 17.4, pydantic 2.14.4, faster-whisper 1.2.1, CTranslate2 4.9.1, av 16.1.0, python-multipart 0.0.20 y Pillow 12.3.0.
+
+La suite automatizada suma **69 pruebas** y se ejecuta desde la raíz con `python -m unittest discover tests -v`. La validación manual de los 21 casos está en `tests/validar_21_casos.py` y sus resultados reales se documentan en `MODELOS.md`.
+
+---
+
 ## ⚠️ DIRECTIVA OBLIGATORIA DE MANTENIMIENTO DE DOCUMENTACIÓN
 
 > [!IMPORTANT]

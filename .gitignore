@@ -14,3 +14,9 @@ venv/
 
 # Adjuntos locales de GANESHA (nunca se versionan)
 ganesha/adjuntos/
+
+# Artefactos locales de pruebas y diagnóstico
+*.log
+.pytest_cache/
+.coverage
+htmlcov/
