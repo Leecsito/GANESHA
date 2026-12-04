@@ -93,10 +93,17 @@ psql -U postgres -h localhost -d ganesha -f db/seed_test.sql
 Si la base ya existía antes de una versión anterior, aplica solo las migraciones que correspondan:
 
 ```bash
+# Bases anteriores a la urgencia base y a la cédula:
+psql -U postgres -h localhost -d ganesha -f db/migracion_urgencia.sql
+psql -U postgres -h localhost -d ganesha -f db/migracion_cedula.sql
+
+# Bases anteriores al código público, cuentas ciudadanas y adjuntos:
 psql -U postgres -h localhost -d ganesha -f db/migracion_codigo_seguimiento.sql
 psql -U postgres -h localhost -d ganesha -f db/migracion_cuenta_ciudadano.sql
 psql -U postgres -h localhost -d ganesha -f db/migracion_adjuntos.sql
 ```
+
+`migracion_cedula.sql` deja la columna nullable y documenta la segunda fase (`SET NOT NULL`) para cuando todas las filas tengan cédula.
 
 ### 3. Variables de entorno
 
