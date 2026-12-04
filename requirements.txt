@@ -1,9 +1,10 @@
-fastapi
-uvicorn
-httpx
-psycopg[binary]
-python-dotenv
-websockets
+fastapi==0.165.0
+uvicorn==0.54.0
+httpx==0.28.1
+psycopg[binary]==3.3.9
+python-dotenv==1.2.4
+websockets==17.4
+pydantic==2.14.4
 faster-whisper==1.2.1
 ctranslate2==4.9.1
 av==16.1.0
