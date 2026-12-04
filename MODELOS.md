@@ -61,4 +61,54 @@ La extracción usa `format` con enums de categorías/subcategorías y campos de 
 
 ## Medición real de los 21 casos
 
-PENDIENTE: ejecutar la medición con 	ests/validar_21_casos.py y registrar la tabla real.
+Ejecución del **4 de diciembre de 2026** con `qwen2.5:3b`, PostgreSQL y Ollama reales. Se usó `tests/validar_21_casos.py` con `guardar_reporte` interceptado para no insertar reportes. Equipo: AMD Ryzen 5 7535HS (6 núcleos/12 hilos), 7,21 GB de RAM y NVIDIA RTX 2050 de 4 GB.
+
+| Métrica | Resultado |
+|---|---:|
+| Casos ejecutados | 21 |
+| Aciertos de categoría | 15/18 (83,3 %) |
+| Aciertos de urgencia | 14/18 (77,8 %) |
+| Respuestas JSON de extracción válidas | 19/19 (100 %) |
+| Llamadas al modelo | 19 |
+| Tiempo total | 107,08 s |
+| Tiempo medio por caso | 5,10 s |
+| Tiempo medio por llamada | 5,10 s |
+
+> El caso 21 termina en pregunta pendiente (`¿Alguien se cayó o algún vehículo se dañó?`), no en una urgencia final. Si se excluye de la métrica de urgencia, el resultado es 14/17 (82,4 %). Se deja el 77,8 % para no ocultar el caso.
+
+### Casos que no coincidieron
+
+| Caso | Esperado | Resultado real | Lectura |
+|---:|---|---|---|
+| 2 | Bache / alta | Derivación a 911, sin categoría | `detectar_emergencia()` se activó por la persona mayor que casi cae; es una decisión conservadora de seguridad |
+| 11 | Bache / media | Pidió aclaración, sin categoría | El caso “no sé a qué categoría pertenece” no debe cerrarse sin más contexto |
+| 20 | Otros / baja | Pidió aclaración, sin categoría | “Otros” exige confirmación explícita antes de guardar |
+| 21 | Bache / pendiente | Bache / media, pregunta pendiente | El flujo conserva la pregunta por riesgo; la urgencia queda en `media` hasta responder |
+
+### Modelos no medidos
+
+`qwen2.5:1.5b` y `llama3.2` **no están instalados** en el equipo de medición. No se inventan resultados.
+
+- **PENDIENTE:** ejecutar `ollama pull qwen2.5:1.5b` y `ollama pull llama3.2`, adaptar el modelo del script de validación y repetir la tabla. El script actual fija `qwen2.5:3b` en `ChatRequest`.
+
+## Cómo demostrar que la inferencia es local
+
+Con una petición en curso o después de cargar el modelo:
+
+```bash
+ollama ps
+nvidia-smi
+```
+
+Salida observada durante la validación:
+
+```text
+NAME          ID              SIZE    PROCESSOR    CONTEXT    RUNNER     UNTIL
+qwen2.5:3b    357c53fb659c    2.2 GB  100% GPU     4096       llamacpp   4 minutes from now
+```
+
+```text
+NVIDIA GeForce RTX 2050, 4096 MiB, 2186 MiB, 0 %
+```
+
+`ollama ps` confirma qué modelo está cargado y si usa CPU o GPU. `nvidia-smi` confirma el consumo de VRAM. Si no hay GPU, `ollama ps` mostrará CPU y la latencia de visión será mayor.
